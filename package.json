@@ -5,6 +5,7 @@
     "dev": "npm --prefix schedweave-frontend run dev --",
     "dev:frontend": "npm --prefix schedweave-frontend run dev --",
     "dev:backend": "node -e \"const {spawn}=require('child_process');const p=process.platform==='win32'?'.venv/Scripts/python.exe':'.venv/bin/python';spawn(p,['-m','uvicorn','app.main:app','--app-dir','schedweave-backend','--reload','--host','127.0.0.1','--port','8000'],{stdio:'inherit'}).on('exit',c=>process.exit(c??0))\"",
+    "dev:worker": "node -e \"const {spawn}=require('child_process');const path=require('path');const p=process.platform==='win32'?'.venv/Scripts/python.exe':'.venv/bin/python';spawn(p,['-m','app.worker.runner'],{stdio:'inherit',env:{...process.env,PYTHONPATH:path.resolve('schedweave-backend')}}).on('exit',c=>process.exit(c??0))\"",
     "dev:full": "node scripts/dev-full.mjs",
     "build": "npm --prefix schedweave-frontend run build --",
     "preview": "npm --prefix schedweave-frontend run preview --",

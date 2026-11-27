@@ -163,8 +163,8 @@ class TestLiveSeededAPI(unittest.TestCase):
         runs = self.client.get("/api/v1/solver-runs", headers=self.admin_headers)
         self.assertEqual(runs.status_code, 200)
         self.assertGreater(len(runs.json()), 0)
-        run_id = runs.json()[0]["id"]
-        metrics = self.client.get(f"/api/v1/solver-runs/{run_id}/metrics", headers=self.admin_headers)
+        feasible_run = next((r for r in runs.json() if r["status"] in ("FEASIBLE", "OPTIMAL")), runs.json()[0])
+        metrics = self.client.get(f"/api/v1/solver-runs/{feasible_run['id']}/metrics", headers=self.admin_headers)
         self.assertEqual(metrics.status_code, 200)
         self.assertGreater(len(metrics.json()), 0)
 
@@ -228,6 +228,65 @@ class TestLiveSeededAPI(unittest.TestCase):
             )
             self.assertEqual(switched.status_code, 200, switched.text)
             self.assertEqual(switched.json()["term_id"], second_term_id)
+
+    def test_durable_worker_queue_and_cancellation(self) -> None:
+        from app.worker.runner import process_one_job
+
+        terms = self.client.get("/api/v1/terms", headers=self.admin_headers).json()
+        term_id = terms[0]["id"]
+        insts = self.client.get(f"/api/v1/terms/{term_id}/instances", headers=self.admin_headers).json()
+        inst_id = insts[0]["id"]
+
+        # Enqueue a run and verify it starts QUEUED, then let the durable worker process it to FEASIBLE
+        queued_res = self.client.post(
+            "/api/v1/solver-runs",
+            headers=self.admin_headers,
+            json={
+                "term_id": term_id,
+                "instance_id": inst_id,
+                "algorithm": "joint_cpsat_alns",
+                "seed": 777,
+                "allocated_time_seconds": 60,
+            },
+        )
+        self.assertEqual(queued_res.status_code, 200, queued_res.text)
+        run_id = queued_res.json()["id"]
+        self.assertEqual(queued_res.json()["status"], "QUEUED")
+
+        outcome = process_one_job(worker_id="test-worker", step_delay_seconds=0.0)
+        self.assertIsNotNone(outcome)
+        assert outcome is not None
+        self.assertEqual(outcome[0], "solver_run")
+        self.assertEqual(outcome[1], run_id)
+        self.assertEqual(outcome[2], "FEASIBLE")
+
+        finished = self.client.get(f"/api/v1/solver-runs/{run_id}", headers=self.admin_headers)
+        self.assertEqual(finished.status_code, 200)
+        self.assertEqual(finished.json()["status"], "FEASIBLE")
+        self.assertTrue(finished.json()["is_independently_validated"])
+
+        # Enqueue another run and immediately cancel it
+        cancel_target = self.client.post(
+            "/api/v1/solver-runs",
+            headers=self.admin_headers,
+            json={
+                "term_id": term_id,
+                "instance_id": inst_id,
+                "algorithm": "joint_cpsat",
+                "seed": 778,
+                "allocated_time_seconds": 60,
+            },
+        ).json()
+        cancel_res = self.client.post(
+            f"/api/v1/solver-runs/{cancel_target['id']}/cancel",
+            headers=self.admin_headers,
+        )
+        self.assertEqual(cancel_res.status_code, 200)
+        cancelled_run = self.client.get(
+            f"/api/v1/solver-runs/{cancel_target['id']}",
+            headers=self.admin_headers,
+        ).json()
+        self.assertEqual(cancelled_run["status"], "CANCELLED")
 
 
 if __name__ == "__main__":

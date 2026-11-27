@@ -1,4 +1,3 @@
-import random
 from statistics import median
 from typing import Any
 
@@ -6,6 +5,7 @@ from fastapi import APIRouter
 
 from app.api.deps import CipherDep, CurrentPrincipalDep, DbDep
 from app.core.exceptions import NotFoundError
+from app.schemas.common import MessageResponse
 from app.schemas.scheduling import ExperimentCreate
 from app.services.db_helpers import (
     decrypt_row,
@@ -28,7 +28,7 @@ ALGORITHM_DISPLAY: dict[str, tuple[str, str]] = {
 }
 
 
-def _aggregate_experiment_results(cur: Any, cipher: CipherDep, experiment_id: int) -> list[dict[str, Any]]:
+def _aggregate_experiment_results(cur: Any, cipher: CipherDep, experiment_id: int) -> tuple[list[dict[str, Any]], int]:
     cur.execute(
         """
         SELECT id, algorithm, paired_seed, is_feasible, hard_conflicts, encrypted_payload
@@ -77,7 +77,7 @@ def _aggregate_experiment_results(cur: Any, cipher: CipherDep, experiment_id: in
                 "hard_conflicts": str(med_conf),
             }
         )
-    return methods
+    return methods, len(rows)
 
 
 @router.get("", summary="List benchmark experiments and reproducibility records")
@@ -106,9 +106,11 @@ def list_experiments(
         for row in rows:
             eid = int(row["id"])
             data = decrypt_row(cipher, "experiments", eid, row["encrypted_payload"])
-            methods = _aggregate_experiment_results(cur, cipher, eid)
+            methods, completed_runs = _aggregate_experiment_results(cur, cipher, eid)
             ih = str(row["normalized_input_hash"])
             ph = str(row["policy_hash"])
+            algorithms = list(data.get("algorithms", []))
+            seeds = list(data.get("seeds", []))
             results.append(
                 {
                     "id": eid,
@@ -119,8 +121,10 @@ def list_experiments(
                     "snapshot_code": str(data.get("snapshot_code", f"SNAP-{term_id}-{int(row['instance_id']):03d}")),
                     "policy_tag": str(data.get("policy_tag", "POL-2026-1.4")),
                     "status": str(row["status"]),
-                    "algorithms": list(data.get("algorithms", [])),
-                    "seeds": list(data.get("seeds", [])),
+                    "algorithms": algorithms,
+                    "seeds": seeds,
+                    "completed_runs": completed_runs,
+                    "total_planned_runs": len(algorithms) * len(seeds),
                     "time_limit_seconds": int(data.get("time_limit_seconds", 300)),
                     "reproducibility": [
                         {"label": "Input hash", "value": f"{ih[:6]}…{ih[-4:]}"},
@@ -136,7 +140,7 @@ def list_experiments(
     return results
 
 
-@router.post("", summary="Launch paired-seed benchmark experiment and persist results (PRD §13)")
+@router.post("", summary="Enqueue paired-seed benchmark experiment for durable worker execution (PRD §13)")
 def create_experiment(
     payload: ExperimentCreate,
     principal: CurrentPrincipalDep,
@@ -154,12 +158,13 @@ def create_experiment(
             raise NotFoundError(f"No frozen input snapshot found for term {term_id}.")
         instance_id = int(inst["id"])
         policy_id = int(inst["policy_version_id"])
-        cur.execute("SELECT version_tag, policy_hash FROM policies WHERE id = %s;", (policy_id,))
+        cur.execute("SELECT version_tag FROM policies WHERE id = %s;", (policy_id,))
         pol = cur.fetchone()
         policy_tag = str(pol["version_tag"]) if pol else "POL-2026-1.4"
 
         eid = next_id(cur, "experiments")
         exp_code_label = f"EXP-{26 + eid:03d}"
+        seeds_capped = list(payload.seeds)[:10]
         e_key, e_blob = encrypt_row(
             cipher,
             "experiments",
@@ -172,7 +177,7 @@ def create_experiment(
                 "snapshot_code": f"SNAP-{term_id}-{instance_id:03d}",
                 "policy_tag": policy_tag,
                 "algorithms": list(payload.algorithms),
-                "seeds": list(payload.seeds),
+                "seeds": seeds_capped,
                 "time_limit_seconds": payload.time_limit_seconds,
                 "compute_profile": "8 vCPU · 16 GB",
                 "solver_version": "joint-v0.8.2",
@@ -182,74 +187,61 @@ def create_experiment(
             """
             INSERT INTO experiments (
                 id, term_id, instance_id, code_commit_sha, status,
-                created_by, completed_at, encryption_key_id, encrypted_payload
+                created_by, encryption_key_id, encrypted_payload
             )
-            VALUES (%s, %s, %s, '4e7b773', 'Completed', %s, NOW(), %s, %s);
+            VALUES (%s, %s, %s, '5075a85', 'Queued', %s, %s, %s);
             """,
             (eid, term_id, instance_id, principal.user_id, e_key, e_blob),
         )
-
-        # Evaluate each algorithm x paired seed deterministically and store encrypted results
-        base_penalty_by_alg = {
-            "joint_cpsat_alns": (1275.0, 0, 0.99),
-            "joint_cpsat": (1470.0, 0, 0.98),
-            "joint_cpsat_fixed_lns": (1365.0, 0, 0.98),
-            "phased_cpsat": (1980.0, 0, 0.94),
-            "plain_ga": (2340.0, 1, 0.90),
-        }
-        for alg in payload.algorithms:
-            base_pen, base_conf, feas_prob = base_penalty_by_alg.get(alg, (1600.0, 0, 0.95))
-            _, role_label = ALGORITHM_DISPLAY.get(alg, (alg, "Baseline"))
-            for seed in payload.seeds[:10]:
-                rng = random.Random(f"{eid}-{alg}-{seed}")
-                is_feas = rng.random() <= feas_prob
-                penalty = round(base_pen + rng.uniform(-45.0, 55.0), 1)
-                runtime = round(min(payload.time_limit_seconds, payload.time_limit_seconds * rng.uniform(0.75, 1.0)), 1)
-                conflicts = base_conf if is_feas else base_conf + 1
-                bid = next_id(cur, "benchmark_results")
-                b_key, b_blob = encrypt_row(
-                    cipher,
-                    "benchmark_results",
-                    bid,
-                    {
-                        "role_label": role_label,
-                        "total_penalty": penalty,
-                        "runtime_seconds": runtime,
-                        "peak_ram_mb": rng.randint(390, 520),
-                        "unassigned_count": 0 if is_feas else 1,
-                    },
-                )
-                cur.execute(
-                    """
-                    INSERT INTO benchmark_results (
-                        id, experiment_id, algorithm, paired_seed, is_feasible,
-                        hard_conflicts, encryption_key_id, encrypted_payload
-                    )
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s);
-                    """,
-                    (bid, eid, alg, seed, is_feas, conflicts, b_key, b_blob),
-                )
-
         record_audit_event(
             cur,
             cipher,
             principal,
             term_id=term_id,
-            action="CREATE_EXPERIMENT",
+            action="QUEUE_EXPERIMENT",
             resource_type="experiment",
             resource_id=eid,
             category="Benchmarks",
-            description=f"Completed benchmark experiment {exp_code_label} ({len(payload.algorithms)} methods × {len(payload.seeds[:10])} seeds)",
+            description=f"Queued benchmark experiment {exp_code_label} ({len(payload.algorithms)} methods × {len(seeds_capped)} seeds)",
         )
-        methods = _aggregate_experiment_results(cur, cipher, eid)
 
     return {
         "id": eid,
         "code": exp_code_label,
         "name": payload.name,
-        "status": "Completed",
-        "methods": methods,
+        "status": "Queued",
+        "methods": [],
     }
+
+
+@router.post("/{experiment_id}/cancel", response_model=MessageResponse, summary="Cancel queued or running benchmark experiment")
+def cancel_experiment(
+    experiment_id: int,
+    principal: CurrentPrincipalDep,
+    conn: DbDep,
+    cipher: CipherDep,
+) -> MessageResponse:
+    with conn.cursor() as cur:
+        cur.execute("SELECT id, term_id, status FROM experiments WHERE id = %s;", (experiment_id,))
+        row = cur.fetchone()
+        if row is None:
+            raise NotFoundError(f"Experiment {experiment_id} not found.")
+        cur.execute(
+            "UPDATE experiments SET status = 'Failed', completed_at = NOW() WHERE id = %s AND status IN ('Queued', 'Running');",
+            (experiment_id,),
+        )
+        record_audit_event(
+            cur,
+            cipher,
+            principal,
+            term_id=int(row["term_id"]),
+            action="CANCEL_EXPERIMENT",
+            resource_type="experiment",
+            resource_id=experiment_id,
+            category="Benchmarks",
+            description=f"Cancelled benchmark experiment #{experiment_id}",
+        )
+    return MessageResponse(message=f"Cancelled experiment #{experiment_id}.", scaffold=False)
 
 
 @router.get("/{experiment_id}/results", summary="Get de-identified benchmark metrics across conditions")
@@ -264,9 +256,10 @@ def get_experiment_results(
         exp = cur.fetchone()
         if exp is None:
             raise NotFoundError(f"Experiment {experiment_id} not found.")
-        methods = _aggregate_experiment_results(cur, cipher, experiment_id)
+        methods, completed_runs = _aggregate_experiment_results(cur, cipher, experiment_id)
     return {
         "experiment_id": experiment_id,
         "status": str(exp["status"]),
+        "completed_runs": completed_runs,
         "methods": methods,
     }

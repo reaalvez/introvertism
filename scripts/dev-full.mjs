@@ -4,6 +4,7 @@ import path from "node:path";
 
 const rootDir = process.cwd();
 const frontendDir = path.join(rootDir, "schedweave-frontend");
+const backendDir = path.join(rootDir, "schedweave-backend");
 const isWin = process.platform === "win32";
 
 const venvPython = path.join(
@@ -37,6 +38,19 @@ const backend = spawn(
   { stdio: "inherit", cwd: rootDir },
 );
 
+const worker = spawn(
+  pythonCmd,
+  ["-m", "app.worker.runner"],
+  {
+    stdio: "inherit",
+    cwd: rootDir,
+    env: {
+      ...process.env,
+      PYTHONPATH: backendDir,
+    },
+  },
+);
+
 // Spawn Node directly on Vite's JS entrypoint to avoid Windows `.cmd` EINVAL errors.
 const frontend = spawn(process.execPath, [viteBin], {
   stdio: "inherit",
@@ -48,6 +62,7 @@ function shutdown(code = 0) {
   if (shuttingDown) return;
   shuttingDown = true;
   if (!backend.killed) backend.kill();
+  if (!worker.killed) worker.kill();
   if (!frontend.killed) frontend.kill();
   process.exit(code);
 }
@@ -56,6 +71,10 @@ process.on("SIGINT", () => shutdown(0));
 process.on("SIGTERM", () => shutdown(0));
 
 backend.on("exit", (code) => {
+  if (!shuttingDown) shutdown(code ?? 0);
+});
+
+worker.on("exit", (code) => {
   if (!shuttingDown) shutdown(code ?? 0);
 });
 

@@ -47,12 +47,12 @@ def list_faculty(
             for r in cur.fetchall()
         }
 
-        # Assigned units per faculty from active schedule version
+        # Assigned units per faculty from active schedule version (deduplicated per offering so split sessions don't double-count)
         assigned_units_map: dict[int, float] = {}
         if version_id is not None:
             cur.execute(
                 """
-                SELECT se.faculty_id, o.course_id
+                SELECT DISTINCT se.faculty_id, se.offering_id, o.course_id
                 FROM schedule_events se
                 LEFT JOIN offerings o ON o.id = se.offering_id
                 WHERE se.version_id = %s AND se.is_unassigned = FALSE AND se.faculty_id IS NOT NULL;

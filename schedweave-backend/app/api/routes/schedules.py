@@ -61,6 +61,8 @@ def _fetch_events_for_version(version_id: int, conn: DbDep, cipher: CipherDep) -
                 duration_slots=int(row.get("duration_slots") or 3),
                 lecture_hours=float(data["lecture_hours"]) if data.get("lecture_hours") is not None else None,
                 lab_hours=float(data["lab_hours"]) if data.get("lab_hours") is not None else None,
+                session_index=int(data.get("session_index", 1)),
+                weekly_count=int(data.get("weekly_count", 1)),
                 is_pinned=bool(row["is_pinned"]),
                 is_unassigned=bool(row["is_unassigned"]),
                 color=data.get("color", "blue"),

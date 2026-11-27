@@ -10,6 +10,7 @@ from app.schemas.academic import (
     MeetingRequirementCreate,
     OfferingCreate,
     OfferingRead,
+    OfferingUpdate,
     ProgramCreate,
     ProgramRead,
     SectionCreate,
@@ -295,17 +296,18 @@ def update_course(
         )
 
         # Keep active-term Combined meeting requirements in sync with updated course LEC+LAB hours
+        # while preserving each offering's weekly split count (e.g. 2x1h or 2x1.5h vs 1x full block).
         total_hours = float(data.get("lecture_hours", 0.0)) + float(data.get("lab_hours", 0.0))
         if total_hours > 0 and (payload.lecture_hours is not None or payload.lab_hours is not None):
-            dur_minutes = max(30, min(540, round(total_hours * 60)))
+            total_minutes = max(30, min(540, round(total_hours * 60)))
             cur.execute(
                 """
                 UPDATE meeting_requirements mr
-                SET duration_minutes = %s
+                SET duration_minutes = GREATEST(30, LEAST(540, ROUND(%s::numeric / GREATEST(mr.weekly_count, 1))))
                 FROM offerings o
                 WHERE mr.offering_id = o.id AND o.course_id = %s AND mr.meeting_kind = 'Combined';
                 """,
-                (dur_minutes, course_id),
+                (total_minutes, course_id),
             )
 
         prog_code = "All Programs"
@@ -604,3 +606,105 @@ def create_offering(
             description=f"Added offering {c_code} for section {s_name}",
         )
     return OfferingRead(id=oid, **payload.model_dump(), course_code=c_code, section_name=s_name)
+
+
+@router.patch("/offerings/{offering_id}", response_model=OfferingRead, summary="Update offering split/block session requirements")
+def update_offering(
+    offering_id: int,
+    payload: OfferingUpdate,
+    principal: AdminOrCoordinatorDep,
+    conn: DbDep,
+    cipher: CipherDep,
+) -> OfferingRead:
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT id, term_id, course_id, section_id, merged_group_key, modality, is_mandatory, encrypted_payload
+            FROM offerings
+            WHERE id = %s;
+            """,
+            (offering_id,),
+        )
+        row = cur.fetchone()
+        if row is None:
+            raise NotFoundError(f"Offering {offering_id} not found.")
+        data = decrypt_row(cipher, "offerings", offering_id, row["encrypted_payload"])
+        new_modality = payload.modality or row["modality"]
+        new_mandatory = payload.is_mandatory if payload.is_mandatory is not None else bool(row["is_mandatory"])
+
+        cur.execute(
+            "UPDATE offerings SET modality = %s, is_mandatory = %s WHERE id = %s;",
+            (new_modality, new_mandatory, offering_id),
+        )
+
+        if payload.meetings is not None and len(payload.meetings) > 0:
+            cur.execute("DELETE FROM meeting_requirements WHERE offering_id = %s;", (offering_id,))
+            for m in payload.meetings:
+                mrid = next_id(cur, "meeting_requirements")
+                m_key, m_blob = encrypt_row(
+                    cipher,
+                    "meeting_requirements",
+                    mrid,
+                    {
+                        "required_room_type": m.required_room_type,
+                        "same_faculty_required": m.same_faculty_required,
+                    },
+                )
+                cur.execute(
+                    """
+                    INSERT INTO meeting_requirements (
+                        id, offering_id, meeting_kind, weekly_count, duration_minutes,
+                        modality, encryption_key_id, encrypted_payload
+                    )
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s);
+                    """,
+                    (mrid, offering_id, m.meeting_kind, m.weekly_count, m.duration_minutes, m.modality, m_key, m_blob),
+                )
+
+        cur.execute(
+            """
+            SELECT id, meeting_kind, weekly_count, duration_minutes, modality, encrypted_payload
+            FROM meeting_requirements
+            WHERE offering_id = %s
+            ORDER BY id ASC;
+            """,
+            (offering_id,),
+        )
+        meetings: list[MeetingRequirementCreate] = []
+        for m in cur.fetchall():
+            m_data = decrypt_row(cipher, "meeting_requirements", int(m["id"]), m["encrypted_payload"])
+            meetings.append(
+                MeetingRequirementCreate(
+                    meeting_kind=m["meeting_kind"],
+                    weekly_count=int(m["weekly_count"]),
+                    duration_minutes=int(m["duration_minutes"]),
+                    modality=m["modality"],
+                    required_room_type=m_data.get("required_room_type"),
+                    same_faculty_required=bool(m_data.get("same_faculty_required", True)),
+                )
+            )
+
+        summary_str = ", ".join(f"{m.weekly_count}x{m.duration_minutes}m" for m in meetings)
+        record_audit_event(
+            cur,
+            cipher,
+            principal,
+            term_id=int(row["term_id"]),
+            action="UPDATE_OFFERING",
+            resource_type="offering",
+            resource_id=offering_id,
+            category="Catalog",
+            description=f"Updated {data.get('course_code')} ({data.get('section_name')}) session format to {summary_str}",
+        )
+    return OfferingRead(
+        id=offering_id,
+        term_id=int(row["term_id"]),
+        course_id=int(row["course_id"]),
+        section_id=int(row["section_id"]),
+        merged_group_key=row.get("merged_group_key"),
+        modality=new_modality,
+        is_mandatory=new_mandatory,
+        meetings=meetings,
+        course_code=str(data.get("course_code", "")),
+        section_name=str(data.get("section_name", "")),
+    )

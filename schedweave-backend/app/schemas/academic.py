@@ -132,6 +132,12 @@ class OfferingCreate(BaseModel):
     meetings: list[MeetingRequirementCreate] = Field(default_factory=list)
 
 
+class OfferingUpdate(BaseModel):
+    modality: Literal["Onsite", "Online", "Hybrid"] | None = None
+    is_mandatory: bool | None = None
+    meetings: list[MeetingRequirementCreate] | None = None
+
+
 class OfferingRead(OfferingCreate):
     id: int
     course_code: str = ""

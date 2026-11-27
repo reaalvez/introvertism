@@ -464,6 +464,8 @@ def create_repair_run(
                     "end_time": end_t,
                     "lecture_hours": lec_h,
                     "lab_hours": lab_h,
+                    "session_index": int(meta.get("session_index", 1)),
+                    "weekly_count": int(meta.get("weekly_count", 1)),
                     "color": meta.get("color", "blue"),
                 },
             )

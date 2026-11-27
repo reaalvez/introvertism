@@ -17,6 +17,7 @@ export type ApiFaculty = {
   availability_percent: number;
   qualified_course_ids: number[];
   qualified_course_codes: string[];
+  course_hour_overrides: Record<number, { lecture_hours: number; lab_hours: number }>;
   available_slot_keys: string[];
   unavailable_slot_keys: string[];
 };
@@ -81,6 +82,19 @@ export function updateFacultyQualifications(
   return apiRequest<{ message: string }>(`/faculty/${facultyId}/qualifications`, {
     method: "PUT",
     body: courseIds,
+  });
+}
+
+export function updateFacultyCourseHours(
+  facultyId: number,
+  payload: {
+    max_consecutive_hours?: number;
+    overrides: { course_id: number; lecture_hours: number; lab_hours: number }[];
+  },
+): Promise<{ message: string }> {
+  return apiRequest<{ message: string }>(`/faculty/${facultyId}/course-hours`, {
+    method: "PUT",
+    body: payload,
   });
 }
 

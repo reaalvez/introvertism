@@ -108,6 +108,22 @@ export function createCourse(payload: {
   return apiRequest<ApiCourse>("/catalog/courses", { method: "POST", body: payload });
 }
 
+export function updateCourse(
+  courseId: number,
+  payload: {
+    title?: string;
+    units?: number;
+    lecture_hours?: number;
+    lab_hours?: number;
+    required_room_type?: string;
+  },
+): Promise<ApiCourse> {
+  return apiRequest<ApiCourse>(`/catalog/courses/${courseId}`, {
+    method: "PATCH",
+    body: payload,
+  });
+}
+
 export function fetchSections(): Promise<ApiSection[]> {
   return apiRequest<ApiSection[]>("/catalog/sections");
 }

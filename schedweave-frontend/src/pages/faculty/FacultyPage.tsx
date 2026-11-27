@@ -11,6 +11,7 @@ import {
   fetchAdminChangeRequests,
   fetchFaculty,
   reviewChangeRequest,
+  updateFacultyCourseHours,
   updateFacultyPreferences,
   updateFacultyQualifications,
   type ApiAdminChangeRequest,
@@ -117,6 +118,24 @@ export function FacultyPage() {
     }
   };
 
+  const handleSaveCourseHours = async (payload: {
+    max_consecutive_hours: number;
+    overrides: { course_id: number; lecture_hours: number; lab_hours: number }[];
+  }) => {
+    if (!selectedMember) return;
+    setSaving(true);
+    setStatusMessage(null);
+    try {
+      const res = await updateFacultyCourseHours(selectedMember.id, payload);
+      setStatusMessage(`${res.message} (${selectedMember.full_name})`);
+      await loadData();
+    } catch (err) {
+      setStatusMessage(err instanceof Error ? err.message : "Failed to save course hours.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const handleAddFaculty = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
@@ -191,6 +210,7 @@ export function FacultyPage() {
             onToggleSlot={toggleSlot}
             onSaveAvailability={handleSaveAvailability}
             onToggleQualification={handleToggleQualification}
+            onSaveCourseHours={handleSaveCourseHours}
           />
         )}
       </div>

@@ -12,6 +12,7 @@ import {
   fetchPrograms,
   fetchSections,
   previewCsvImport,
+  updateCourse,
   type ApiCourse,
   type ApiDepartment,
   type ApiImportPreview,
@@ -46,6 +47,11 @@ export function CatalogPage() {
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
   const [showAddModal, setShowAddModal] = useState(false);
+  const [editingCourse, setEditingCourse] = useState<ApiCourse | null>(null);
+  const [editLecHours, setEditLecHours] = useState(2);
+  const [editLabHours, setEditLabHours] = useState(3);
+  const [editUnits, setEditUnits] = useState(3);
+  const [editRoomType, setEditRoomType] = useState("Computer Laboratory");
   const [formCode, setFormCode] = useState("");
   const [formTitle, setFormTitle] = useState("");
   const [formDeptId, setFormDeptId] = useState<string>("");
@@ -218,6 +224,38 @@ export function CatalogPage() {
     }
   };
 
+  const handleOpenEditCourse = (course: ApiCourse) => {
+    setEditingCourse(course);
+    setEditLecHours(course.lecture_hours);
+    setEditLabHours(course.lab_hours);
+    setEditUnits(course.units);
+    setEditRoomType(course.required_room_type);
+  };
+
+  const handleSaveEditCourse = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingCourse) return;
+    setSubmitting(true);
+    setStatusMessage(null);
+    try {
+      await updateCourse(editingCourse.id, {
+        units: editUnits,
+        lecture_hours: editLecHours,
+        lab_hours: editLabHours,
+        required_room_type: editRoomType,
+      });
+      setStatusMessage(
+        `Updated ${editingCourse.code} contact hours (${editLecHours}L / ${editLabHours}Lab = ${editLecHours + editLabHours}h).`,
+      );
+      setEditingCourse(null);
+      await loadAll();
+    } catch (err) {
+      setStatusMessage(err instanceof Error ? err.message : "Course update failed.");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   return (
     <>
       <PageHeader
@@ -289,7 +327,7 @@ export function CatalogPage() {
           programCodes={programs.map((p) => p.code)}
         />
         {tab === "Courses" ? (
-          <CoursesTable courses={filteredCourses} />
+          <CoursesTable courses={filteredCourses} onEditCourse={handleOpenEditCourse} />
         ) : tab === "Programs" ? (
           <ProgramsTable programs={filteredPrograms} />
         ) : tab === "Sections" ? (
@@ -360,12 +398,12 @@ export function CatalogPage() {
                     <option value="Laboratory">Laboratory</option>
                   </Select>
                   <label>
-                    <span>Duration (minutes)</span>
+                    <span>Duration (minutes, up to 540 = 9h straight)</span>
                     <input
                       type="number"
                       min={30}
-                      max={240}
-                      step={15}
+                      max={540}
+                      step={30}
                       value={formDuration}
                       onChange={(e) => setFormDuration(Number(e.target.value) || 90)}
                     />
@@ -430,15 +468,21 @@ export function CatalogPage() {
                         />
                       </label>
                       <label>
-                        <span>Lecture / Lab hours</span>
+                        <span>Lecture / Lab hours (0–9 each)</span>
                         <div style={{ display: "flex", gap: "8px" }}>
                           <input
                             type="number"
+                            min={0}
+                            max={9}
+                            step={0.5}
                             value={formLecHours}
                             onChange={(e) => setFormLecHours(Number(e.target.value))}
                           />
                           <input
                             type="number"
+                            min={0}
+                            max={9}
+                            step={0.5}
                             value={formLabHours}
                             onChange={(e) => setFormLabHours(Number(e.target.value))}
                           />
@@ -487,6 +531,84 @@ export function CatalogPage() {
               </Button>
               <Button disabled={submitting} type="submit">
                 {submitting ? "Saving…" : "Save"}
+              </Button>
+            </div>
+          </form>
+        </div>
+      )}
+      {editingCourse && (
+        <div className="modal-backdrop" onMouseDown={() => setEditingCourse(null)}>
+          <form
+            className="modal"
+            onMouseDown={(e) => e.stopPropagation()}
+            onSubmit={handleSaveEditCourse}
+          >
+            <div className="card-head">
+              <div>
+                <h2>Edit {editingCourse.code}</h2>
+                <p>{editingCourse.title}</p>
+              </div>
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => setEditingCourse(null)}
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <div className="form-grid">
+              <label>
+                <span>Lecture hours (LEC)</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={9}
+                  step={0.5}
+                  value={editLecHours}
+                  onChange={(e) => setEditLecHours(Math.max(0, Math.min(9, Number(e.target.value) || 0)))}
+                />
+              </label>
+              <label>
+                <span>Laboratory hours (LAB)</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={9}
+                  step={0.5}
+                  value={editLabHours}
+                  onChange={(e) => setEditLabHours(Math.max(0, Math.min(9, Number(e.target.value) || 0)))}
+                />
+              </label>
+              <label>
+                <span>Units</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={12}
+                  step={0.5}
+                  value={editUnits}
+                  onChange={(e) => setEditUnits(Number(e.target.value) || 0)}
+                />
+              </label>
+              <Select
+                label="Required room type"
+                value={editRoomType}
+                onChange={setEditRoomType}
+              >
+                <option value="Computer Laboratory">Computer Laboratory</option>
+                <option value="Lecture Room">Lecture Room</option>
+                <option value="Flexible Space">Flexible Space</option>
+              </Select>
+            </div>
+            <p style={{ fontSize: "11px", color: "var(--muted)", marginTop: "10px" }}>
+              Total continuous contact block: <strong>{editLecHours + editLabHours} hours</strong> (per-professor overrides can still customize LEC/LAB hours in the Faculty tab).
+            </p>
+            <div className="modal-actions">
+              <Button variant="secondary" onClick={() => setEditingCourse(null)}>
+                Cancel
+              </Button>
+              <Button disabled={submitting} type="submit">
+                {submitting ? "Saving…" : "Save hours"}
               </Button>
             </div>
           </form>

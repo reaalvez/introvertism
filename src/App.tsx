@@ -1,61 +1,21 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import {
-  Activity, AlertTriangle, ArrowRight, BarChart3, Bell, BookOpen, Building2,
+  Activity, AlertTriangle, ArrowRight, Bell, Building2,
   CalendarDays, Check, ChevronDown, ChevronLeft, ChevronRight, CircleHelp,
-  ClipboardCheck, Clock3, Download, FlaskConical, GraduationCap, Grid3X3,
-  LayoutDashboard, LockKeyhole, LogOut, Menu, MoreHorizontal, PanelLeftClose,
-  PanelLeftOpen, Pencil, Play, Plus, RefreshCw, Save, Search, Settings2,
-  ShieldCheck, SlidersHorizontal, Sparkles, Table2, UserRound, Users, Wrench,
-  X, Zap
+  ClipboardCheck, Clock3, Download, FlaskConical, LockKeyhole, LogOut, Menu,
+  MoreHorizontal, PanelLeftClose, PanelLeftOpen, Pencil, Play, Plus, RefreshCw,
+  Save, Search, Settings2, ShieldCheck, SlidersHorizontal, Sparkles, Users, X
 } from "lucide-react";
+import { NAV_GROUPS } from "@/config/navigation";
+import { PAGE_META } from "@/config/pageMeta";
+import { getAllowedPages, getDefaultPageForRole, ROLE_AVATARS, ROLES } from "@/config/roles";
+import type { PageId } from "@/types/navigation";
+import type { Role } from "@/types/role";
+import { cn } from "@/utils/cn";
 import {
   constraints, courses, days, faculty, rooms, scheduleEvents, times,
   type ScheduleEvent
 } from "./data/mockData";
-
-type PageId = "dashboard" | "terms" | "catalog" | "faculty" | "rooms" | "constraints" |
-  "generate" | "workspace" | "repair" | "diagnostics" | "analytics" | "benchmarks" | "portal";
-type Role = "Administrator" | "Coordinator" | "Faculty" | "Researcher";
-
-const nav = [
-  { section: "Overview", items: [{ id: "dashboard", label: "Dashboard", icon: LayoutDashboard }] },
-  { section: "Academic setup", items: [
-    { id: "terms", label: "Academic terms", icon: CalendarDays },
-    { id: "catalog", label: "Programs & courses", icon: BookOpen },
-    { id: "faculty", label: "Faculty", icon: Users },
-    { id: "rooms", label: "Rooms", icon: Building2 },
-    { id: "constraints", label: "Constraints", icon: SlidersHorizontal },
-  ]},
-  { section: "Scheduling", items: [
-    { id: "generate", label: "Generation console", icon: Zap },
-    { id: "workspace", label: "Timetable workspace", icon: Grid3X3 },
-    { id: "repair", label: "Repair center", icon: Wrench },
-    { id: "diagnostics", label: "Infeasibility", icon: CircleHelp },
-  ]},
-  { section: "Insights", items: [
-    { id: "analytics", label: "Analytics", icon: BarChart3 },
-    { id: "benchmarks", label: "Benchmark lab", icon: FlaskConical },
-    { id: "portal", label: "Faculty portal", icon: UserRound },
-  ]},
-] as const;
-
-const pageMeta: Record<PageId, [string, string]> = {
-  dashboard: ["Administrative dashboard", "Monitor schedule readiness, active jobs, and publication health."],
-  terms: ["Academic term management", "Configure teaching windows, slot granularity, holidays, and term status."],
-  catalog: ["Programs, courses & sections", "Maintain the academic structure and offering requirements for this term."],
-  faculty: ["Faculty management", "Manage qualifications, teaching load, and availability constraints."],
-  rooms: ["Room management", "Track room suitability, availability, capacity, and closures."],
-  constraints: ["Constraint configuration center", "Version and tune the hard rules and soft preferences used by each run."],
-  generate: ["Schedule generation console", "Configure a reproducible joint-model run and monitor its lifecycle."],
-  workspace: ["Interactive timetable workspace", "Review, filter, and safely adjust a versioned schedule."],
-  repair: ["Minimal-change repair center", "Resolve disruptions while preserving unaffected published classes."],
-  diagnostics: ["Infeasibility explanation", "Review proof-aware conflict evidence and candidate relaxations."],
-  analytics: ["Analytics & visualization", "Assess utilization, fairness, conflict density, and objective quality."],
-  benchmarks: ["Algorithm benchmarking laboratory", "Compare matched methods with fixed instances, seeds, and compute budgets."],
-  portal: ["Faculty portal", "Manage your availability and review your personal published timetable."],
-};
-
-function cn(...v: Array<string | false | undefined>) { return v.filter(Boolean).join(" "); }
 
 function Button({ children, variant = "primary", icon, onClick, disabled = false }: {
   children: ReactNode; variant?: "primary" | "secondary" | "ghost" | "danger"; icon?: ReactNode;
@@ -74,7 +34,7 @@ function Card({ children, className = "" }: { children: ReactNode; className?: s
 
 function PageHeader({ page, action }: { page: PageId; action?: ReactNode }) {
   return <div className="page-header">
-    <div><h1>{pageMeta[page][0]}</h1><p>{pageMeta[page][1]}</p></div>{action}
+    <div><h1>{PAGE_META[page][0]}</h1><p>{PAGE_META[page][1]}</p></div>{action}
   </div>;
 }
 
@@ -357,25 +317,25 @@ function FacultyPortal() {
 
 function Login({onLogin}:{onLogin:(r:Role)=>void}) {
   const [role,setRole]=useState<Role>("Administrator");
-  return <main className="login-page"><section className="login-brand"><div className="brand-mark"><img src="/assets/prmsu-seal.png"/><span><strong>SchedWeave</strong><small>PRMSU Sta. Cruz</small></span></div><div><Badge tone="warning">Academic scheduling intelligence</Badge><h1>Build better timetables.<br/>Protect every constraint.</h1><p>A unified workspace for explainable schedule generation, repair, and academic resource planning.</p></div><footer>Frontend prototype · Optimization outcomes are simulated</footer></section><section className="login-panel"><div className="login-card"><img src="/assets/prmsu-seal.png"/><h2>Welcome to SchedWeave</h2><p>Sign in to your role-based workspace</p><label><span>Email address</span><input defaultValue="admin@prmsu.edu.ph"/></label><label><span>Password</span><input type="password" defaultValue="prototype"/></label><Select label="Prototype role" value={role} onChange={v=>setRole(v as Role)}>{["Administrator","Coordinator","Faculty","Researcher"].map(r=><option key={r}>{r}</option>)}</Select><Button onClick={()=>onLogin(role)}>Sign in to prototype <ArrowRight size={16}/></Button><small>This prototype does not perform real authentication.</small></div></section></main>;
+  return <main className="login-page"><section className="login-brand"><div className="brand-mark"><img src="/assets/prmsu-seal.png"/><span><strong>SchedWeave</strong><small>PRMSU Sta. Cruz</small></span></div><div><Badge tone="warning">Academic scheduling intelligence</Badge><h1>Build better timetables.<br/>Protect every constraint.</h1><p>A unified workspace for explainable schedule generation, repair, and academic resource planning.</p></div><footer>Frontend prototype · Optimization outcomes are simulated</footer></section><section className="login-panel"><div className="login-card"><img src="/assets/prmsu-seal.png"/><h2>Welcome to SchedWeave</h2><p>Sign in to your role-based workspace</p><label><span>Email address</span><input defaultValue="admin@prmsu.edu.ph"/></label><label><span>Password</span><input type="password" defaultValue="prototype"/></label><Select label="Prototype role" value={role} onChange={v=>setRole(v as Role)}>{ROLES.map(r=><option key={r}>{r}</option>)}</Select><Button onClick={()=>onLogin(role)}>Sign in to prototype <ArrowRight size={16}/></Button><small>This prototype does not perform real authentication.</small></div></section></main>;
 }
 
 function App() {
   const [page,setPage]=useState<PageId>("dashboard"); const [collapsed,setCollapsed]=useState(false);
   const [mobile,setMobile]=useState(false); const [role,setRole]=useState<Role>("Administrator"); const [loggedIn,setLoggedIn]=useState(true);
-  const allowed = useMemo(()=>role==="Faculty"?["portal"]:role==="Researcher"?["dashboard","analytics","benchmarks"]:nav.flatMap(s=>s.items.map(i=>i.id)),[role]);
-  useEffect(()=>{if(!allowed.includes(page as never))setPage(role==="Faculty"?"portal":"dashboard")},[role]);
+  const allowed = useMemo(()=>getAllowedPages(role),[role]);
+  useEffect(()=>{if(!allowed.includes(page))setPage(getDefaultPageForRole(role))},[role]);
   if(!loggedIn)return <Login onLogin={r=>{setRole(r);setLoggedIn(true)}}/>;
   const content:Record<PageId,ReactNode>={dashboard:<Dashboard go={setPage}/>,terms:<Terms/>,catalog:<Catalog/>,faculty:<FacultyPage/>,rooms:<RoomsPage/>,constraints:<ConstraintsPage/>,generate:<GenerationPage/>,workspace:<Workspace/>,repair:<RepairPage/>,diagnostics:<Diagnostics/>,analytics:<Analytics/>,benchmarks:<Benchmarks/>,portal:<FacultyPortal/>};
   return <div className="app-shell">
     {mobile&&<button className="mobile-overlay" onClick={()=>setMobile(false)} aria-label="Close navigation"/>}
     <aside className={cn("sidebar",collapsed&&"collapsed",mobile&&"mobile-open")}>
       <div className="logo"><img src="/assets/prmsu-seal.png"/>{!collapsed&&<span><strong>SchedWeave</strong><small>PRMSU Sta. Cruz</small></span>}</div>
-      <nav>{nav.map(group=>{const items=group.items.filter(i=>allowed.includes(i.id as never));return items.length?<div className="nav-group" key={group.section}>{!collapsed&&<label>{group.section}</label>}{items.map(item=><button title={collapsed?item.label:undefined} key={item.id} className={page===item.id?"active":""} onClick={()=>{setPage(item.id);setMobile(false)}}><item.icon size={19}/>{!collapsed&&<span>{item.label}</span>}{item.id==="diagnostics"&&!collapsed&&<em>1</em>}</button>)}</div>:null})}</nav>
+      <nav>{NAV_GROUPS.map(group=>{const items=group.items.filter(i=>allowed.includes(i.id));return items.length?<div className="nav-group" key={group.section}>{!collapsed&&<label>{group.section}</label>}{items.map(item=><button title={collapsed?item.label:undefined} key={item.id} className={page===item.id?"active":""} onClick={()=>{setPage(item.id);setMobile(false)}}><item.icon size={19}/>{!collapsed&&<span>{item.label}</span>}{item.id==="diagnostics"&&!collapsed&&<em>1</em>}</button>)}</div>:null})}</nav>
       <div className="sidebar-bottom"><button onClick={()=>setCollapsed(!collapsed)}>{collapsed?<PanelLeftOpen size={19}/>:<PanelLeftClose size={19}/>} {!collapsed&&<span>Collapse sidebar</span>}</button></div>
     </aside>
     <div className={cn("main-wrap",collapsed&&"wide")}>
-      <header className="topbar"><button className="menu-btn" onClick={()=>setMobile(true)}><Menu size={20}/></button><div className="term-context"><span>Active term</span><strong>AY 2026–2027 · First Semester</strong><ChevronDown size={14}/></div><div className="top-actions"><button className="icon-btn"><Search size={18}/></button><button className="icon-btn bell"><Bell size={18}/><i/></button><div className="role-switch"><span className="avatar">{role==="Administrator"?"AS":role==="Coordinator"?"MR":role==="Faculty"?"MS":"RE"}</span><Select value={role} onChange={v=>setRole(v as Role)}>{["Administrator","Coordinator","Faculty","Researcher"].map(r=><option key={r}>{r}</option>)}</Select></div><button className="icon-btn" title="Sign out" onClick={()=>setLoggedIn(false)}><LogOut size={18}/></button></div></header>
+      <header className="topbar"><button className="menu-btn" onClick={()=>setMobile(true)}><Menu size={20}/></button><div className="term-context"><span>Active term</span><strong>AY 2026–2027 · First Semester</strong><ChevronDown size={14}/></div><div className="top-actions"><button className="icon-btn"><Search size={18}/></button><button className="icon-btn bell"><Bell size={18}/><i/></button><div className="role-switch"><span className="avatar">{ROLE_AVATARS[role]}</span><Select value={role} onChange={v=>setRole(v as Role)}>{ROLES.map(r=><option key={r}>{r}</option>)}</Select></div><button className="icon-btn" title="Sign out" onClick={()=>setLoggedIn(false)}><LogOut size={18}/></button></div></header>
       <main className="content">{content[page]}</main>
     </div>
   </div>;

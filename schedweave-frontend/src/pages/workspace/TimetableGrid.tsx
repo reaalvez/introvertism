@@ -19,6 +19,27 @@ export function TimetableGrid({
 }: TimetableGridProps) {
   const visibleTimes = TEACHING_TIME_SLOTS.slice(0, 7);
 
+  // Group concurrent events by (day, startTime) so parallel classes across
+  // different sections/rooms stack cleanly inside the cell instead of covering each other.
+  const eventsByCell = new Map<string, EditableScheduleEvent[]>();
+  for (const event of events) {
+    const day = WEEKDAYS.includes(event.day as (typeof WEEKDAYS)[number])
+      ? event.day
+      : WEEKDAYS[0];
+    const slot = visibleTimes.includes(
+      event.time as (typeof visibleTimes)[number],
+    )
+      ? event.time
+      : visibleTimes[0];
+    const key = `${day}::${slot}`;
+    const bucket = eventsByCell.get(key);
+    if (bucket) {
+      bucket.push(event);
+    } else {
+      eventsByCell.set(key, [event]);
+    }
+  }
+
   return (
     <Card className="timetable-card">
       <div className="timetable">
@@ -35,48 +56,44 @@ export function TimetableGrid({
           </div>
         ))}
         {WEEKDAYS.map((day, dayIndex) =>
-          visibleTimes.map((time, timeIndex) => (
-            <div
-              className="grid-cell"
-              style={{ gridColumn: dayIndex + 2, gridRow: timeIndex + 2 }}
-              key={day + time}
-            />
-          )),
+          visibleTimes.map((time, timeIndex) => {
+            const cellEvents = eventsByCell.get(`${day}::${time}`) ?? [];
+            return (
+              <div
+                className="grid-cell"
+                style={{ gridColumn: dayIndex + 2, gridRow: timeIndex + 2 }}
+                key={day + time}
+              >
+                {cellEvents.map((event) => (
+                  <button
+                    type="button"
+                    onClick={() => onSelectEvent(event)}
+                    key={event.id}
+                    className={cn("event", event.color)}
+                    title={`${event.code} ${event.title} · ${event.section} · ${event.room} · ${event.faculty}${event.endTime ? ` (${event.time}–${event.endTime})` : ""}`}
+                  >
+                    <span className="event-top">
+                      <span>
+                        {event.code}
+                        {event.isPinned ? " · Pinned" : ""}
+                      </span>
+                      {event.endTime && (
+                        <time>
+                          {event.time}–{event.endTime}
+                        </time>
+                      )}
+                    </span>
+                    <strong>{event.title}</strong>
+                    <small>
+                      {event.section} · {event.room}
+                    </small>
+                    <small>{event.faculty}</small>
+                  </button>
+                ))}
+              </div>
+            );
+          }),
         )}
-        {events.map((event) => {
-          const dayIndex = Math.max(
-            0,
-            WEEKDAYS.indexOf(event.day as (typeof WEEKDAYS)[number]),
-          );
-          const timeIndex = Math.max(
-            0,
-            TEACHING_TIME_SLOTS.indexOf(
-              event.time as (typeof TEACHING_TIME_SLOTS)[number],
-            ),
-          );
-          return (
-            <button
-              type="button"
-              onClick={() => onSelectEvent(event)}
-              key={event.id}
-              className={cn("event", event.color)}
-              style={{
-                gridColumn: dayIndex + 2,
-                gridRow: `${timeIndex + 2} / span 2`,
-              }}
-            >
-              <span>
-                {event.code}
-                {event.isPinned ? " · Pinned" : ""}
-              </span>
-              <strong>{event.title}</strong>
-              <small>
-                {event.section} · {event.room}
-              </small>
-              <small>{event.faculty}</small>
-            </button>
-          );
-        })}
       </div>
       <div className="timetable-footer">
         <span>

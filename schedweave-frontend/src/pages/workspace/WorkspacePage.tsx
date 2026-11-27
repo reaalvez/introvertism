@@ -29,6 +29,7 @@ export type EditableScheduleEvent = {
   room: string;
   day: string;
   time: string;
+  endTime: string;
   isPinned: boolean;
   color: "blue" | "gold" | "teal" | "violet";
 };
@@ -48,6 +49,7 @@ function toEditable(ev: ApiScheduleEvent): EditableScheduleEvent {
         ? WEEKDAYS[ev.day_index]
         : "Monday",
     time: ev.start_time ?? "08:00",
+    endTime: ev.end_time ?? "",
     isPinned: ev.is_pinned,
     color: ev.color,
   };
@@ -217,6 +219,8 @@ export function WorkspacePage() {
         version={detail?.version ?? null}
         sections={detail?.sections ?? []}
         filter={filter}
+        visibleCount={visibleEvents.length}
+        totalCount={events.length}
         onFilterChange={setFilter}
       />
       <TimetableGrid

@@ -7,6 +7,8 @@ type WorkspaceToolbarProps = {
   version: ApiScheduleVersion | null;
   sections: readonly string[];
   filter: string;
+  visibleCount: number;
+  totalCount: number;
   onFilterChange: (value: string) => void;
 };
 
@@ -14,6 +16,8 @@ export function WorkspaceToolbar({
   version,
   sections,
   filter,
+  visibleCount,
+  totalCount,
   onFilterChange,
 }: WorkspaceToolbarProps) {
   const options = ["All sections", ...sections];
@@ -34,7 +38,7 @@ export function WorkspaceToolbar({
         </Badge>
         <span>
           {version
-            ? `Updated ${formatRelativeTime(version.updated_at)}`
+            ? `Updated ${formatRelativeTime(version.updated_at)} · Showing ${visibleCount} of ${totalCount} classes`
             : "Loading version metadata…"}
         </span>
       </div>

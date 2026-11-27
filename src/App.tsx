@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   Activity, AlertTriangle, ArrowRight, Bell, Building2,
-  CalendarDays, Check, ChevronDown, ChevronLeft, ChevronRight, CircleHelp,
-  ClipboardCheck, Clock3, Download, FlaskConical, LockKeyhole, LogOut, Menu,
-  MoreHorizontal, PanelLeftClose, PanelLeftOpen, Pencil, Play, Plus, RefreshCw,
-  Save, Search, Settings2, ShieldCheck, SlidersHorizontal, Sparkles, Users, X
+  Check, ChevronDown, CircleHelp, ClipboardCheck, Clock3, Download,
+  FlaskConical, LockKeyhole, LogOut, Menu, PanelLeftClose, PanelLeftOpen, Play,
+  Plus, RefreshCw, Save, Search, Settings2, ShieldCheck, SlidersHorizontal,
+  Sparkles, Users, X
 } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -15,9 +15,6 @@ import { PageHeader } from "@/components/ui/PageHeader";
 import { Select } from "@/components/ui/Select";
 import { NAV_GROUPS } from "@/config/navigation";
 import { getAllowedPages, getDefaultPageForRole, ROLE_AVATARS, ROLES } from "@/config/roles";
-import type { PageId } from "@/types/navigation";
-import type { Role } from "@/types/role";
-import { cn } from "@/utils/cn";
 import {
   FACULTY_WORKLOAD_BARS,
   HEATMAP_BASE_VALUES,
@@ -25,153 +22,24 @@ import {
   OBJECTIVE_TRACE_POINTS,
 } from "@/data/analyticsData";
 import { BENCHMARK_METHODS, REPRODUCIBILITY_RECORDS } from "@/data/benchmarksData";
-import {
-  CATALOG_PROGRAMS,
-  CATALOG_SECTIONS,
-  CATALOG_TAB_COUNTS,
-  CATALOG_TABS,
-  type CatalogTab,
-} from "@/data/catalogData";
-import { INITIAL_SOFT_WEIGHTS } from "@/data/constraintsData";
-import { READINESS_STEPS, RECENT_ACTIVITIES } from "@/data/dashboardData";
 import { CANDIDATE_RELAXATIONS, CONFLICT_RULE_GROUPS } from "@/data/diagnosticsData";
-import { INITIAL_AVAILABILITY_SLOTS, QUALIFIED_COURSES } from "@/data/facultyData";
 import { SIMULATION_LOG_LINES, SIMULATION_TRACE_BARS } from "@/data/generationData";
 import { PORTAL_PREFERENCE_OPTIONS, PORTAL_PREFERENCE_SUMMARY } from "@/data/portalData";
 import { REPAIR_DIFF_ITEMS, REPAIR_STEPS } from "@/data/repairData";
-import { ACADEMIC_TERMS } from "@/data/termsData";
 import { WORKSPACE_DAY_DATES, WORKSPACE_SECTION_FILTERS } from "@/data/workspaceData";
+import { CatalogPage } from "@/pages/catalog/CatalogPage";
+import { ConstraintsPage } from "@/pages/constraints/ConstraintsPage";
+import { DashboardPage } from "@/pages/dashboard/DashboardPage";
+import { FacultyPage } from "@/pages/faculty/FacultyPage";
+import { RoomsPage } from "@/pages/rooms/RoomsPage";
+import { TermsPage } from "@/pages/terms/TermsPage";
+import type { PageId } from "@/types/navigation";
+import type { Role } from "@/types/role";
+import { cn } from "@/utils/cn";
 import {
-  constraints, courses, days, faculty, rooms, scheduleEvents, times,
+  days, faculty, rooms, scheduleEvents, times,
   type ScheduleEvent
 } from "./data/mockData";
-
-function Dashboard({ go }: { go: (p: PageId) => void }) {
-  return <><PageHeader page="dashboard" action={<Button icon={<Download size={16}/>} variant="secondary">Export summary</Button>}/>
-    <div className="notice"><span className="notice-dot"/><strong>Prototype dataset</strong><span>All records and optimization outcomes shown are fictional and simulated.</span><X size={16}/></div>
-    <div className="metrics-grid">
-      <MetricCard label="Schedule coverage" value="98.4%" delta="246 of 250 meetings placed" icon={<ClipboardCheck/>}/>
-      <MetricCard label="Hard conflicts" value="0" delta="Independent validation passed" icon={<ShieldCheck/>} tone="green"/>
-      <MetricCard label="Faculty assigned" value="42 / 44" delta="2 qualification gaps" icon={<Users/>} tone="violet"/>
-      <MetricCard label="Room utilization" value="76.2%" delta="+4.8% vs. previous draft" icon={<Building2/>} tone="gold"/>
-    </div>
-    <div className="dashboard-grid">
-      <Card className="span-2">
-        <div className="card-head"><div><h2>Schedule readiness</h2><p>AY 2026–2027 · 1st Semester</p></div><Badge tone="warning">Draft v8</Badge></div>
-        <div className="readiness">
-          {READINESS_STEPS.map((step, i) => <div className="readiness-row" key={step.title}>
-            <span className={cn("step-dot", step.completed && "done")}>{step.completed ? <Check size={14}/> : i + 1}</span>
-            <div><strong>{step.title}</strong><small>{step.detail}</small></div>{step.completed ? <Badge tone="success">Complete</Badge> : <Badge tone="neutral">Pending</Badge>}
-          </div>)}
-        </div>
-        <button className="text-action" onClick={() => go("workspace")}>Open review workspace <ArrowRight size={14}/></button>
-      </Card>
-      <Card>
-        <div className="card-head"><div><h2>Active solver job</h2><p>Simulated optimization</p></div><MoreHorizontal size={18}/></div>
-        <div className="job-ring"><div><strong>74%</strong><span>ALNS refinement</span></div></div>
-        <div className="job-meta"><span><small>Elapsed</small><strong>06:42</strong></span><span><small>Best penalty</small><strong>1,284</strong></span><span><small>Iteration</small><strong>312</strong></span></div>
-        <div className="progress"><span style={{width:"74%"}}/></div>
-        <div className="job-status"><Activity size={15}/><span>Room bottleneck destroy improved incumbent by 1.7%</span></div>
-      </Card>
-      <Card className="span-2">
-        <div className="card-head"><div><h2>Recent activity</h2><p>Audit-ready administrative actions</p></div><button className="link">View audit log</button></div>
-        <div className="activity-list">
-          {RECENT_ACTIVITIES.map(r => <div className="activity-row" key={r.description}><span className="avatar">{r.initials}</span><div><strong>{r.actor}</strong><p>{r.description}</p></div><Badge>{r.category}</Badge><time>{r.timestamp}</time></div>)}
-        </div>
-      </Card>
-      <Card>
-        <div className="card-head"><div><h2>Attention needed</h2><p>Items blocking publication</p></div><Badge tone="danger">3</Badge></div>
-        <div className="alerts">
-          <button onClick={() => go("faculty")}><span className="alert-icon amber"><AlertTriangle size={17}/></span><span><strong>2 unassigned offerings</strong><small>No qualified faculty available</small></span><ChevronRight size={16}/></button>
-          <button onClick={() => go("diagnostics")}><span className="alert-icon red"><CircleHelp size={17}/></span><span><strong>Lab capacity warning</strong><small>Wednesday 10:00–12:00</small></span><ChevronRight size={16}/></button>
-          <button onClick={() => go("terms")}><span className="alert-icon blue"><Clock3 size={17}/></span><span><strong>Review deadline</strong><small>Closes in 2 days</small></span><ChevronRight size={16}/></button>
-        </div>
-      </Card>
-    </div>
-  </>;
-}
-
-function Terms() {
-  const [active, setActive] = useState("AY 2026–2027");
-  return <><PageHeader page="terms" action={<Button icon={<Plus size={16}/>}>Create term</Button>}/>
-    <div className="two-col">
-      <Card><div className="card-head"><div><h2>Academic terms</h2><p>3 configured terms</p></div><Search size={17}/></div>
-        <div className="term-list">{ACADEMIC_TERMS.map((t)=><button key={t.label} onClick={()=>setActive(t.label)} className={cn("term-item", active===t.label&&"active")}><span className="term-icon"><CalendarDays size={18}/></span><span><strong>{t.label}</strong><small>{t.subtitle}</small></span>{t.active&&<Badge tone="success">Active</Badge>}<ChevronRight size={16}/></button>)}</div>
-      </Card>
-      <Card><div className="card-head"><div><h2>{active}</h2><p>Term configuration</p></div><Button variant="secondary" icon={<Pencil size={14}/>}>Edit</Button></div>
-        <div className="form-grid">
-          <label><span>Semester</span><input value="First Semester" readOnly/></label>
-          <label><span>Timezone</span><input value="Asia/Manila" readOnly/></label>
-          <label><span>Teaching begins</span><input type="date" value="2026-08-10" readOnly/></label>
-          <label><span>Teaching ends</span><input type="date" value="2026-12-18" readOnly/></label>
-          <label><span>Slot granularity</span><input value="30 minutes" readOnly/></label>
-          <label><span>Campus hours</span><input value="07:30 – 19:30" readOnly/></label>
-        </div>
-        <h3 className="subhead">Teaching days & windows</h3>
-        <div className="day-pills">{days.map(d=><button className="active" key={d}>{d.slice(0,3)}</button>)}<button>Sat</button></div>
-        <div className="inline-note"><ShieldCheck size={17}/><span><strong>Validated slot grid</strong><small>120 teaching slots · 3 holidays excluded · no overlap detected</small></span></div>
-      </Card>
-    </div>
-  </>;
-}
-
-function Catalog() {
-  const [tab,setTab]=useState<CatalogTab>("Courses");
-  return <><PageHeader page="catalog" action={<><Button variant="secondary" icon={<Download size={16}/>}>Import CSV</Button><Button icon={<Plus size={16}/>}>Add {tab.slice(0,-1)}</Button></>}/>
-    <Card><div className="tabs">{CATALOG_TABS.map(t=><button key={t} className={tab===t?"active":""} onClick={()=>setTab(t)}>{t}<span>{CATALOG_TAB_COUNTS[t]}</span></button>)}</div>
-      <div className="toolbar"><div className="search"><Search size={16}/><input placeholder={`Search ${tab.toLowerCase()}...`}/></div><Select><option>All programs</option><option>BSIT</option><option>BSCS</option></Select><Button variant="secondary" icon={<SlidersHorizontal size={15}/>}>Filters</Button></div>
-      {tab==="Courses" ? <DataTable headers={["Course","Program","Units","Contact hours","Room requirement","Status"]} rows={courses.map(c=>[
-        <div><strong>{c.code}</strong><small>{c.title}</small></div>,c.program,c.units,c.hours,c.room,<Badge tone="success">Ready</Badge>
-      ])}/> : tab==="Programs" ? <DataTable headers={["Program","Code","Department","Offerings","Sections","Readiness"]} rows={CATALOG_PROGRAMS.map(p=>[
-        p.name,p.code,p.department,p.offerings,p.sections,<Badge tone={p.readinessTone}>{p.readinessLabel}</Badge>
-      ])}/> : <DataTable headers={["Section","Program","Year level","Students","Offerings","Status"]} rows={CATALOG_SECTIONS.map(s=>[
-        s.name,s.program,s.yearLevel,s.students,s.offerings,<Badge tone={s.statusTone}>{s.statusLabel}</Badge>
-      ])}/>}
-      <div className="table-footer"><span>Showing 1–5 of {CATALOG_TAB_COUNTS[tab]}</span><div><button><ChevronLeft size={15}/></button><button className="active">1</button><button>2</button><button><ChevronRight size={15}/></button></div></div>
-    </Card>
-  </>;
-}
-
-function FacultyPage() {
-  const [selected,setSelected]=useState(0);
-  const [slots,setSlots]=useState(new Set(INITIAL_AVAILABILITY_SLOTS));
-  const toggle=(s:string)=>setSlots(p=>{const n=new Set(p);n.has(s)?n.delete(s):n.add(s);return n});
-  return <><PageHeader page="faculty" action={<Button icon={<Plus size={16}/>}>Add faculty</Button>}/>
-    <div className="faculty-layout">
-      <Card><div className="toolbar"><div className="search"><Search size={16}/><input placeholder="Search faculty..."/></div></div>
-        <div className="faculty-list">{faculty.map((f,i)=><button key={f.name} onClick={()=>setSelected(i)} className={cn("faculty-item",selected===i&&"active")}><span className="avatar">{f.initials}</span><span><strong>{f.name}</strong><small>{f.department}</small></span><span className="load"><strong>{f.load}/{f.max}</strong><small>units</small></span></button>)}</div>
-      </Card>
-      <Card className="availability-card"><div className="card-head"><div><h2>{faculty[selected].name}</h2><p>{faculty[selected].department} · {faculty[selected].status}</p></div><Button variant="secondary" icon={<Save size={15}/>}>Save availability</Button></div>
-        <div className="load-strip"><span><strong>{faculty[selected].load} units</strong><small>Current assigned load</small></span><div className="progress"><span style={{width:`${faculty[selected].load/faculty[selected].max*100}%`}}/></div><span>{faculty[selected].max} max</span></div>
-        <div className="legend"><span><i className="available"/>Available / preferred</span><span><i className="unavailable"/>Unavailable</span><span><i className="neutral"/>No preference</span></div>
-        <div className="availability-grid"><div/>{days.map(d=><strong key={d}>{d.slice(0,3)}</strong>)}{times.slice(0,7).map(t=><><span key={t}>{t}</span>{days.map(d=>{const k=`${d}-${t}`;return <button aria-label={`${d} ${t}`} className={slots.has(k)?"available":""} onClick={()=>toggle(k)} key={k}>{slots.has(k)&&<Check size={14}/>}</button>})}</>)}</div>
-        <div className="qualification-row"><div><h3>Qualified courses</h3><p>Approved course–faculty matrix</p></div>{QUALIFIED_COURSES.map(c=><Badge key={c} tone="blue">{c}</Badge>)}<Button variant="ghost" icon={<Plus size={14}/>}>Edit</Button></div>
-      </Card>
-    </div>
-  </>;
-}
-
-function RoomsPage() {
-  return <><PageHeader page="rooms" action={<Button icon={<Plus size={16}/>}>Add room</Button>}/>
-    <div className="metrics-grid room-metrics"><MetricCard label="Total rooms" value="18" delta="15 teaching · 3 laboratories" icon={<Building2/>}/><MetricCard label="Available today" value="16" delta="2 planned closures" icon={<Check/>} tone="green"/><MetricCard label="Peak utilization" value="91%" delta="ICT Lab 2 · Wednesday" icon={<Activity/>} tone="gold"/></div>
-    <Card><div className="toolbar"><div className="search"><Search size={16}/><input placeholder="Search rooms or buildings..."/></div><Select><option>All room types</option></Select><Select><option>All buildings</option></Select></div>
-      <DataTable headers={["Room","Type","Building","Capacity","Features","Utilization"]} rows={rooms.map(r=>[
-        <div><strong>{r.room}</strong><small>{r.utilization>88?"High demand":"Available"}</small></div>,r.type,r.building,r.capacity,r.features,
-        <div className="util-cell"><span>{r.utilization}%</span><div className="progress"><span style={{width:`${r.utilization}%`}}/></div></div>
-      ])}/>
-    </Card>
-  </>;
-}
-
-function ConstraintsPage() {
-  const [weights,setWeights]=useState<Record<string,number>>(INITIAL_SOFT_WEIGHTS);
-  return <><PageHeader page="constraints" action={<><Badge tone="success">POL-2026-1.4 · Approved</Badge><Button icon={<Save size={15}/>}>Save new version</Button></>}/>
-    <div className="constraint-top"><Card><small>ACTIVE PROFILE</small><h2>Balanced academic quality</h2><p>Prioritizes preference satisfaction and fairness while minimizing student and faculty gaps.</p><div><Badge tone="blue">6 hard rules</Badge><Badge tone="violet">8 soft rules</Badge></div></Card><Card><small>POLICY SNAPSHOT</small><h2>Immutable per solver run</h2><p>Every generation run stores this exact policy version, values, approval, and effective date.</p><button className="text-action">View version history <ArrowRight size={14}/></button></Card></div>
-    <Card><div className="card-head"><div><h2>Constraint groups</h2><p>Human-readable labels also appear in diagnostic explanations.</p></div><Select><option>All constraints</option><option>Hard</option><option>Soft</option></Select></div>
-      <div className="constraint-list">{constraints.map(c=><div className="constraint-row" key={c.code}><span className={cn("rule-code",c.type.toLowerCase())}>{c.code}</span><div><strong>{c.name}</strong><p>{c.detail}</p><small>Scope: {c.scope}</small></div><Badge tone={c.type==="Hard"?"danger":"blue"}>{c.type}</Badge>{c.type==="Hard"?<span className="locked"><LockKeyhole size={14}/> Protected</span>:<div className="weight"><span>Weight <strong>{weights[c.code]}</strong></span><input aria-label={`${c.name} weight`} type="range" min="0" max="100" value={weights[c.code]} onChange={e=>setWeights({...weights,[c.code]:+e.target.value})}/></div>}</div>)}</div>
-    </Card>
-  </>;
-}
 
 function GenerationPage() {
   const [running,setRunning]=useState(false); const [progress,setProgress]=useState(0); const [done,setDone]=useState(false);
@@ -288,7 +156,7 @@ function App() {
   const allowed = useMemo(()=>getAllowedPages(role),[role]);
   useEffect(()=>{if(!allowed.includes(page))setPage(getDefaultPageForRole(role))},[role]);
   if(!loggedIn)return <Login onLogin={r=>{setRole(r);setLoggedIn(true)}}/>;
-  const content:Record<PageId,ReactNode>={dashboard:<Dashboard go={setPage}/>,terms:<Terms/>,catalog:<Catalog/>,faculty:<FacultyPage/>,rooms:<RoomsPage/>,constraints:<ConstraintsPage/>,generate:<GenerationPage/>,workspace:<Workspace/>,repair:<RepairPage/>,diagnostics:<Diagnostics/>,analytics:<Analytics/>,benchmarks:<Benchmarks/>,portal:<FacultyPortal/>};
+  const content:Record<PageId,ReactNode>={dashboard:<DashboardPage onNavigate={setPage}/>,terms:<TermsPage/>,catalog:<CatalogPage/>,faculty:<FacultyPage/>,rooms:<RoomsPage/>,constraints:<ConstraintsPage/>,generate:<GenerationPage/>,workspace:<Workspace/>,repair:<RepairPage/>,diagnostics:<Diagnostics/>,analytics:<Analytics/>,benchmarks:<Benchmarks/>,portal:<FacultyPortal/>};
   return <div className="app-shell">
     {mobile&&<button className="mobile-overlay" onClick={()=>setMobile(false)} aria-label="Close navigation"/>}
     <aside className={cn("sidebar",collapsed&&"collapsed",mobile&&"mobile-open")}>

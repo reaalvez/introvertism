@@ -8,7 +8,6 @@ from app.schemas.common import MessageResponse
 from app.schemas.scheduling import DisruptionCreate, RepairDiffItemRead, RepairRunCreate
 from app.services.db_helpers import (
     DAY_NAMES,
-    TIME_SLOTS,
     decrypt_row,
     encrypt_row,
     end_time_from_start,
@@ -17,8 +16,12 @@ from app.services.db_helpers import (
     next_id,
     record_audit_event,
     sha256_json,
-    slot_from_time,
+    time_from_slot,
 )
+from app.solver.db_loader import load_term_instance, load_version_placements
+from app.solver.dto import SolverStatus
+from app.solver.repair import MinimalChangeRepairEngine, RepairSpec
+from app.solver.validator import IndependentScheduleValidator
 
 router = APIRouter(tags=["Disruptions & Minimal-Change Repair"])
 
@@ -53,8 +56,6 @@ def _compute_impact(
             impacted.append(ev)
         elif disruption_type == "SlotBlocked" and ev.get("day_index") in affected_set:
             impacted.append(ev)
-    if not impacted and all_events and not affected_set:
-        impacted = all_events[:2]
 
     fac_ids = {ev["faculty_id"] for ev in impacted if ev.get("faculty_id") is not None}
     sections = {ev["data"].get("section") for ev in impacted if ev["data"].get("section")}
@@ -206,7 +207,7 @@ def create_disruption(
     }
 
 
-@router.post("/repairs", summary="Launch minimal-change repair run against baseline schedule (PRD §13)")
+@router.post("/repairs", summary="Run OR-Tools CP-SAT minimal-change repair with escalating radius (PRD §10.4, §13)")
 def create_repair_run(
     payload: RepairRunCreate,
     principal: AdminOrCoordinatorDep,
@@ -228,63 +229,50 @@ def create_repair_run(
         term_id = int(dis_row["term_id"])
         dis_type = str(dis_row["disruption_type"])
         dis_data = decrypt_row(cipher, "disruptions", payload.disruption_id, dis_row["encrypted_payload"])
-        affected_ids = set(int(x) for x in dis_data.get("affected_resource_ids", []))
+        affected_ids = {int(x) for x in dis_data.get("affected_resource_ids", [])}
+        max_moved = dis_data.get("max_moved_events")
 
-        cur.execute(
-            """
-            SELECT id, offering_id, meeting_requirement_id, faculty_id, room_id,
-                   day_index, start_slot, duration_slots, is_pinned, is_unassigned, encrypted_payload
-            FROM schedule_events
-            WHERE version_id = %s
-            ORDER BY day_index ASC, start_slot ASC, id ASC;
-            """,
-            (payload.baseline_version_id,),
-        )
-        baseline_events = [
-            {**dict(row), "data": decrypt_row(cipher, "schedule_events", int(row["id"]), row["encrypted_payload"])}
-            for row in cur.fetchall()
-        ]
-        if not baseline_events:
+        baseline_placements = load_version_placements(cur, payload.baseline_version_id)
+        if not baseline_placements:
             raise NotFoundError(f"Baseline schedule version {payload.baseline_version_id} has no events.")
 
-        cur.execute("SELECT id, encrypted_payload FROM rooms WHERE is_active = TRUE ORDER BY id ASC;")
-        rooms = [
-            {"id": int(r["id"]), **decrypt_row(cipher, "rooms", int(r["id"]), r["encrypted_payload"])}
-            for r in cur.fetchall()
-        ]
-        cur.execute("SELECT id, encrypted_payload FROM faculty ORDER BY id ASC;")
-        faculty_list = [
-            {"id": int(r["id"]), **decrypt_row(cipher, "faculty", int(r["id"]), r["encrypted_payload"])}
-            for r in cur.fetchall()
-        ]
+        extra_rooms = affected_ids if dis_type == "RoomClosure" else None
+        extra_fac = affected_ids if dis_type == "FacultyUnavailable" else None
+        extra_days = affected_ids if dis_type == "SlotBlocked" else None
 
-        # Build occupied sets excluding events that MUST move
-        must_move_ids: set[int] = set()
-        for ev in baseline_events:
-            if dis_type == "RoomClosure" and ev.get("room_id") in affected_ids:
-                must_move_ids.add(int(ev["id"]))
-            elif dis_type == "FacultyUnavailable" and ev.get("faculty_id") in affected_ids:
-                must_move_ids.add(int(ev["id"]))
-            elif dis_type == "SlotBlocked" and ev.get("day_index") in affected_ids:
-                must_move_ids.add(int(ev["id"]))
+        bundle = load_term_instance(
+            cur,
+            cipher,
+            term_id,
+            extra_closed_room_ids=extra_rooms,
+            extra_unavailable_faculty_ids=extra_fac,
+            extra_blocked_days=extra_days,
+        )
 
-        occupied_room: set[tuple[int, int, int]] = set()
-        occupied_faculty: set[tuple[int, int, int]] = set()
-        occupied_section: set[tuple[str, int, int]] = set()
+        disrupted_mids = frozenset(
+            p.meeting_id
+            for p in baseline_placements
+            if (dis_type == "RoomClosure" and p.room_id in affected_ids)
+            or (dis_type == "FacultyUnavailable" and p.faculty_id in affected_ids)
+            or (dis_type == "SlotBlocked" and p.day_index in affected_ids)
+        )
 
-        for ev in baseline_events:
-            if int(ev["id"]) in must_move_ids:
-                continue
-            d_idx = int(ev["day_index"] or 0)
-            s_slot = int(ev["start_slot"] or 0)
-            if ev.get("room_id") is not None:
-                occupied_room.add((int(ev["room_id"]), d_idx, s_slot))
-            if ev.get("faculty_id") is not None:
-                occupied_faculty.add((int(ev["faculty_id"]), d_idx, s_slot))
-            if ev["data"].get("section"):
-                occupied_section.add((str(ev["data"]["section"]), d_idx, s_slot))
+        spec = RepairSpec(
+            baseline_placements=baseline_placements,
+            frozen_meeting_ids=frozenset(int(x) for x in dis_data.get("frozen_event_ids", [])),
+            disrupted_meeting_ids=disrupted_mids,
+            max_moved_events=int(max_moved) if max_moved is not None else None,
+        )
+        engine = MinimalChangeRepairEngine()
+        outcome = engine.repair(
+            bundle.instance,
+            spec,
+            time_limit_seconds=min(float(payload.allocated_time_seconds), 20.0),
+            seed=payload.seed,
+        )
+        validator = IndependentScheduleValidator()
+        report = validator.validate_schedule(bundle.instance, outcome.placements)
 
-        # Ensure instance + policy exist for solver_runs FK
         cur.execute(
             "SELECT id, policy_version_id, normalized_input_hash FROM schedule_instances WHERE term_id = %s ORDER BY id DESC LIMIT 1;",
             (term_id,),
@@ -301,13 +289,18 @@ def create_repair_run(
 
         run_id = next_id(cur, "solver_runs")
         run_code = f"RP-{842 + run_id:04d}"
+        run_status = outcome.status.value
         run_key, run_blob = encrypt_row(
             cipher,
             "solver_runs",
             run_id,
             {
-                "termination_reason": f"Minimal-change repair completed for disruption #{payload.disruption_id}",
-                "objective_components": {"moved_events": len(must_move_ids), "unassigned_count": 0},
+                "termination_reason": outcome.termination_reason,
+                "objective_components": {
+                    "moved_events": outcome.objective.moved_events,
+                    "unassigned_count": outcome.objective.unassigned_count,
+                    "total_soft_penalty": outcome.objective.total_soft_penalty,
+                },
             },
         )
         cur.execute(
@@ -320,8 +313,8 @@ def create_repair_run(
             )
             VALUES (
                 %s, %s, %s, %s, %s, %s,
-                'minimal_change_repair', 'FEASIBLE', %s, %s, 'repair-v0.8.2',
-                %s, %s, 0, TRUE,
+                'minimal_change_repair', %s, %s, %s, %s,
+                %s, %s, %s, %s,
                 %s, NOW(), NOW(), %s, %s
             );
             """,
@@ -332,17 +325,21 @@ def create_repair_run(
                 instance_id,
                 policy_id,
                 payload.baseline_version_id,
+                run_status,
                 payload.seed,
                 payload.allocated_time_seconds,
+                outcome.solver_version,
                 input_hash,
                 policy_hash,
+                report.hard_conflict_count,
+                report.is_valid,
                 principal.user_id,
                 run_key,
                 run_blob,
             ),
         )
 
-        # Create candidate schedule version
+        # Create candidate Draft schedule version with repaired events
         cur.execute("SELECT COALESCE(MAX(revision), 0) AS max_rev FROM schedule_versions WHERE term_id = %s;", (term_id,))
         next_rev = int(cur.fetchone()["max_rev"]) + 1
         cand_version_id = next_id(cur, "schedule_versions")
@@ -350,7 +347,7 @@ def create_repair_run(
             cipher,
             "schedule_versions",
             cand_version_id,
-            {"label": f"Repair Draft v{next_rev} · {run_code}", "notes": dis_data.get("notes", "")},
+            {"label": f"Repair Draft v{next_rev} · {run_code}", "notes": outcome.termination_reason},
         )
         cur.execute(
             """
@@ -358,115 +355,83 @@ def create_repair_run(
                 id, term_id, parent_version_id, solver_run_id, state, revision,
                 is_hard_validated, created_by, encryption_key_id, encrypted_payload
             )
-            VALUES (%s, %s, %s, %s, 'Draft', %s, TRUE, %s, %s, %s);
+            VALUES (%s, %s, %s, %s, 'Draft', %s, %s, %s, %s, %s);
             """,
-            (cand_version_id, term_id, payload.baseline_version_id, run_id, next_rev, principal.user_id, cv_key, cv_blob),
+            (cand_version_id, term_id, payload.baseline_version_id, run_id, next_rev, report.is_valid, principal.user_id, cv_key, cv_blob),
         )
 
+        repaired_placements = outcome.placements if outcome.status in (SolverStatus.OPTIMAL, SolverStatus.FEASIBLE) else baseline_placements
+        moves = engine.classify_moves(spec, repaired_placements)
+
+        def fmt_placement(p: Any) -> str:
+            day_str = DAY_NAMES[p.day_index][:3] if p.day_index is not None else "TBA"
+            t_str = time_from_slot(p.start_slot) if p.start_slot is not None else "TBA"
+            if dis_type == "FacultyUnavailable":
+                who = bundle.faculty_meta.get(p.faculty_id, {}).get("full_name", "TBA") if p.faculty_id else "TBA"
+                return f"{day_str} {t_str} · {who}"
+            rm = bundle.room_meta.get(p.room_id, {}).get("code", "TBA") if p.room_id else "TBA"
+            return f"{day_str} {t_str} · {rm}"
+
+        reason_forced = {
+            "RoomClosure": "Room closure displacement",
+            "FacultyUnavailable": "Faculty unavailability reassignment",
+            "SlotBlocked": "Blocked teaching slot relocation",
+        }.get(dis_type, "Disruption repair")
+
         diff_items: list[dict[str, str]] = []
-        for ev in baseline_events:
-            ev_data = dict(ev["data"])
-            new_room_id = ev["room_id"]
-            new_faculty_id = ev["faculty_id"]
-            new_day = int(ev["day_index"] or 0)
-            new_slot = int(ev["start_slot"] or 0)
-
-            if int(ev["id"]) in must_move_ids:
-                before_str = f"{DAY_NAMES[new_day][:3]} {ev_data.get('start_time', '08:00')} · {ev_data.get('room_code', 'TBA')}"
-                if dis_type == "FacultyUnavailable":
-                    before_str = f"{DAY_NAMES[new_day][:3]} {ev_data.get('start_time', '08:00')} · {ev_data.get('faculty_name', 'TBA')}"
-
-                # Find minimal change: try same day+slot with alternate room/faculty first, then alternate time slot
-                placed = False
-                candidate_rooms = [r for r in rooms if not (dis_type == "RoomClosure" and r["id"] in affected_ids)]
-                candidate_faculty = [f for f in faculty_list if not (dis_type == "FacultyUnavailable" and f["id"] in affected_ids)]
-
-                slot_options = [(new_day, new_slot)] + [
-                    (d, slot_from_time(t))
-                    for d in ([new_day] + [x for x in range(5) if x != new_day])
-                    for t in TIME_SLOTS[:7]
-                    if not (dis_type == "SlotBlocked" and d in affected_ids)
-                ]
-
-                for cand_day, cand_slot in slot_options:
-                    sec_name = str(ev_data.get("section", ""))
-                    if (sec_name, cand_day, cand_slot) in occupied_section:
-                        continue
-                    chosen_room = next(
-                        (
-                            r
-                            for r in candidate_rooms
-                            if (r["id"], cand_day, cand_slot) not in occupied_room
-                        ),
-                        None,
-                    )
-                    if chosen_room is None:
-                        continue
-                    if dis_type == "FacultyUnavailable":
-                        chosen_fac = next(
-                            (
-                                f
-                                for f in candidate_faculty
-                                if (f["id"], cand_day, cand_slot) not in occupied_faculty
-                            ),
-                            None,
-                        )
-                        if chosen_fac is None:
-                            continue
-                        new_faculty_id = chosen_fac["id"]
-                        ev_data["faculty_name"] = str(chosen_fac["full_name"])
-                    elif new_faculty_id is not None and (int(new_faculty_id), cand_day, cand_slot) in occupied_faculty:
-                        continue
-
-                    new_day = cand_day
-                    new_slot = cand_slot
-                    new_room_id = chosen_room["id"]
-                    ev_data["room_code"] = str(chosen_room["code"])
-                    start_t = next((t for t in TIME_SLOTS if slot_from_time(t) == new_slot), ev_data.get("start_time", "08:00"))
-                    ev_data["start_time"] = start_t
-                    ev_data["end_time"] = end_time_from_start(start_t, int(ev["duration_slots"] or 3))
-
-                    occupied_room.add((int(new_room_id), new_day, new_slot))
-                    if new_faculty_id is not None:
-                        occupied_faculty.add((int(new_faculty_id), new_day, new_slot))
-                    if sec_name:
-                        occupied_section.add((sec_name, new_day, new_slot))
-                    placed = True
-                    break
-
-                after_str = f"{DAY_NAMES[new_day][:3]} {ev_data.get('start_time', '08:00')} · {ev_data.get('room_code', 'TBA')}"
-                if dis_type == "FacultyUnavailable":
-                    after_str = f"{DAY_NAMES[new_day][:3]} {ev_data.get('start_time', '08:00')} · {ev_data.get('faculty_name', 'TBA')}"
-
-                reason_label = {
-                    "RoomClosure": "Room closure displacement",
-                    "FacultyUnavailable": "Faculty unavailability reassignment",
-                    "SlotBlocked": "Blocked time slot relocation",
-                }.get(dis_type, "Disruption repair")
-
-                rc_id = next_id(cur, "repair_changes")
-                title_label = f"{ev_data.get('course_code')} · {ev_data.get('section')}"
-                rc_payload = {
-                    "title": title_label,
-                    "before": before_str,
-                    "after": after_str if placed else "Unassigned (requires manual review)",
-                    "reason": reason_label,
-                }
-                rc_key, rc_blob = encrypt_row(cipher, "repair_changes", rc_id, rc_payload)
-                cur.execute(
-                    """
-                    INSERT INTO repair_changes (
-                        id, disruption_id, solver_run_id, candidate_version_id,
-                        change_kind, encryption_key_id, encrypted_payload
-                    )
-                    VALUES (%s, %s, %s, %s, 'Forced', %s, %s);
-                    """,
-                    (rc_id, payload.disruption_id, run_id, cand_version_id, rc_key, rc_blob),
+        forced_count = 0
+        ripple_count = 0
+        for mv in moves:
+            meta = bundle.meeting_meta.get(mv.meeting_id, {})
+            title_label = f"{meta.get('course_code', '')} · {meta.get('section', '')}"
+            reason = reason_forced if mv.kind == "Forced" else "Discretionary ripple to preserve feasibility"
+            if mv.kind == "Forced":
+                forced_count += 1
+            else:
+                ripple_count += 1
+            rc_id = next_id(cur, "repair_changes")
+            rc_payload = {
+                "title": title_label,
+                "before": fmt_placement(mv.before),
+                "after": fmt_placement(mv.after),
+                "reason": reason,
+            }
+            rc_key, rc_blob = encrypt_row(cipher, "repair_changes", rc_id, rc_payload)
+            cur.execute(
+                """
+                INSERT INTO repair_changes (
+                    id, disruption_id, solver_run_id, candidate_version_id,
+                    change_kind, encryption_key_id, encrypted_payload
                 )
-                diff_items.append({**rc_payload, "kind": "Forced"})
+                VALUES (%s, %s, %s, %s, %s, %s, %s);
+                """,
+                (rc_id, payload.disruption_id, run_id, cand_version_id, mv.kind, rc_key, rc_blob),
+            )
+            diff_items.append({**rc_payload, "kind": mv.kind})
 
-            new_ev_id = next_id(cur, "schedule_events")
-            e_key, e_blob = encrypt_row(cipher, "schedule_events", new_ev_id, ev_data)
+        for p in repaired_placements:
+            meta = bundle.meeting_meta.get(p.meeting_id, {})
+            room_info = bundle.room_meta.get(p.room_id, {}) if p.room_id is not None else {}
+            fac_info = bundle.faculty_meta.get(p.faculty_id, {}) if p.faculty_id is not None else {}
+            dur_slots = int(meta.get("duration_slots", 3))
+            start_t = time_from_slot(p.start_slot) if p.start_slot is not None else None
+            end_t = end_time_from_start(start_t, dur_slots) if start_t else None
+            ev_id = next_id(cur, "schedule_events")
+            e_key, e_blob = encrypt_row(
+                cipher,
+                "schedule_events",
+                ev_id,
+                {
+                    "course_code": meta.get("course_code", ""),
+                    "title": meta.get("title", ""),
+                    "section": meta.get("section", ""),
+                    "faculty_name": fac_info.get("full_name", "Unassigned"),
+                    "room_code": room_info.get("code", "TBA"),
+                    "start_time": start_t,
+                    "end_time": end_t,
+                    "color": meta.get("color", "blue"),
+                },
+            )
             cur.execute(
                 """
                 INSERT INTO schedule_events (
@@ -474,26 +439,25 @@ def create_repair_run(
                     faculty_id, room_id, day_index, start_slot, duration_slots,
                     is_pinned, is_unassigned, encryption_key_id, encrypted_payload
                 )
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s);
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, FALSE, %s, %s, %s);
                 """,
                 (
-                    new_ev_id,
+                    ev_id,
                     cand_version_id,
-                    ev["offering_id"],
-                    ev["meeting_requirement_id"],
-                    new_faculty_id,
-                    new_room_id,
-                    new_day,
-                    new_slot,
-                    int(ev["duration_slots"] or 3),
-                    bool(ev["is_pinned"]),
-                    bool(ev["is_unassigned"]),
+                    meta.get("offering_id"),
+                    meta.get("mr_id"),
+                    p.faculty_id,
+                    p.room_id,
+                    p.day_index,
+                    p.start_slot,
+                    dur_slots,
+                    p.is_unassigned,
                     e_key,
                     e_blob,
                 ),
             )
 
-        preserved_count = max(0, len(baseline_events) - len(diff_items))
+        preserved_count = max(0, len(baseline_placements) - len(diff_items))
         record_audit_event(
             cur,
             cipher,
@@ -503,7 +467,7 @@ def create_repair_run(
             resource_type="solver_run",
             resource_id=run_id,
             category="Repair",
-            description=f"Generated minimal-change repair {run_code}: {len(diff_items)} moved, {preserved_count} preserved",
+            description=f"OR-Tools minimal-change repair {run_code}: {forced_count} forced, {ripple_count} ripple, {preserved_count} preserved",
         )
 
     return {
@@ -511,8 +475,8 @@ def create_repair_run(
         "run_code": run_code,
         "candidate_version_id": cand_version_id,
         "disruption_id": payload.disruption_id,
-        "forced_count": len(diff_items),
-        "ripple_count": 0,
+        "forced_count": forced_count,
+        "ripple_count": ripple_count,
         "preserved_count": preserved_count,
         "diff": diff_items,
     }
@@ -558,12 +522,7 @@ def approve_repair(
 ) -> MessageResponse:
     with conn.cursor() as cur:
         cur.execute(
-            """
-            SELECT disruption_id, candidate_version_id
-            FROM repair_changes
-            WHERE solver_run_id = %s
-            LIMIT 1;
-            """,
+            "SELECT disruption_id, candidate_version_id FROM repair_changes WHERE solver_run_id = %s LIMIT 1;",
             (run_id,),
         )
         rc = cur.fetchone()
@@ -597,6 +556,6 @@ def approve_repair(
             resource_type="schedule_version",
             resource_id=cand_id,
             category="Repair",
-            description=f"Approved minimal-change repair candidate version #{cand_id}",
+            description=f"Approved OR-Tools minimal-change repair candidate version #{cand_id}",
         )
     return MessageResponse(message=f"Repair candidate version #{cand_id} approved.", scaffold=False)

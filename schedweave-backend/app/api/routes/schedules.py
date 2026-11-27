@@ -18,6 +18,9 @@ from app.services.db_helpers import (
     record_audit_event,
     time_from_slot,
 )
+from app.solver.db_loader import load_term_instance, load_version_placements
+from app.solver.dto import PlacementDTO
+from app.solver.validator import IndependentScheduleValidator
 
 router = APIRouter(prefix="/schedules", tags=["Timetable Workspace & Publication"])
 
@@ -233,7 +236,8 @@ def apply_schedule_override(
 
         cur.execute(
             """
-            SELECT id, offering_id, faculty_id, room_id, day_index, start_slot, duration_slots, encrypted_payload
+            SELECT id, offering_id, meeting_requirement_id, faculty_id, room_id,
+                   day_index, start_slot, duration_slots, encrypted_payload
             FROM schedule_events
             WHERE id = %s AND version_id = %s;
             """,
@@ -246,17 +250,23 @@ def apply_schedule_override(
 
         new_room_id = payload.room_id if payload.room_id is not None else ev_row["room_id"]
         new_faculty_id = payload.faculty_id if payload.faculty_id is not None else ev_row["faculty_id"]
+        dur = int(ev_row["duration_slots"] or 3)
 
-        # Hard conflict validation (H02 room, H03 faculty, H04 section)
+        # Interval-aware hard conflict validation (H02 room, H03 faculty, H04 section)
         cur.execute(
             """
-            SELECT id, faculty_id, room_id, encrypted_payload
+            SELECT id, faculty_id, room_id, start_slot, duration_slots, encrypted_payload
             FROM schedule_events
-            WHERE version_id = %s AND id <> %s AND day_index = %s AND start_slot = %s AND is_unassigned = FALSE;
+            WHERE version_id = %s AND id <> %s AND day_index = %s AND is_unassigned = FALSE;
             """,
-            (version_id, payload.event_id, payload.day_index, payload.start_slot),
+            (version_id, payload.event_id, payload.day_index),
         )
         for peer in cur.fetchall():
+            peer_start = int(peer["start_slot"]) if peer.get("start_slot") is not None else -100
+            peer_dur = int(peer["duration_slots"] or 3)
+            overlaps = payload.start_slot < (peer_start + peer_dur) and peer_start < (payload.start_slot + dur)
+            if not overlaps:
+                continue
             peer_data = decrypt_row(cipher, "schedule_events", int(peer["id"]), peer["encrypted_payload"])
             if new_room_id is not None and peer["room_id"] == new_room_id:
                 raise ConflictError(f"Hard conflict (H02): room is already occupied by {peer_data.get('course_code')} at that slot.")
@@ -264,6 +274,37 @@ def apply_schedule_override(
                 raise ConflictError(f"Hard conflict (H03): faculty member is already teaching {peer_data.get('course_code')} at that slot.")
             if peer_data.get("section") and peer_data.get("section") == ev_data.get("section"):
                 raise ConflictError(f"Hard conflict (H04): section {ev_data.get('section')} already has {peer_data.get('course_code')} at that slot.")
+
+        # Independent H01-H10 validation (H05 room suitability/capacity, H06 qualification/load, H07 window, H08 closures)
+        term_id = int(ver["term_id"])
+        bundle = load_term_instance(cur, cipher, term_id)
+        validator = IndependentScheduleValidator()
+        current_placements = load_version_placements(cur, version_id)
+        target_mid = int(ev_row["meeting_requirement_id"] or ev_row["offering_id"] or ev_row["id"])
+        candidate_placements = tuple(
+            PlacementDTO(
+                meeting_id=p.meeting_id,
+                day_index=payload.day_index,
+                start_slot=payload.start_slot,
+                room_id=int(new_room_id) if new_room_id is not None else None,
+                faculty_id=int(new_faculty_id) if new_faculty_id is not None else None,
+                is_unassigned=False,
+            )
+            if p.meeting_id == target_mid
+            else p
+            for p in current_placements
+        )
+        baseline_report = validator.validate_schedule(bundle.instance, current_placements, allow_partial=True)
+        candidate_report = validator.validate_schedule(bundle.instance, candidate_placements, allow_partial=True)
+        baseline_sigs = {(v.rule_key, v.entity_type, str(v.entity_id), v.message) for v in baseline_report.violations}
+        new_violations = [
+            v
+            for v in candidate_report.violations
+            if (v.rule_key, v.entity_type, str(v.entity_id), v.message) not in baseline_sigs
+        ]
+        if new_violations:
+            first_v = new_violations[0]
+            raise ConflictError(f"Hard conflict ({first_v.rule_key}): {first_v.message}")
 
         # Resolve updated room code & faculty name
         if new_room_id is not None:
@@ -278,7 +319,6 @@ def apply_schedule_override(
                 ev_data["faculty_name"] = str(decrypt_row(cipher, "faculty", int(new_faculty_id), f_row["encrypted_payload"])["full_name"])
 
         start_time = time_from_slot(payload.start_slot)
-        dur = int(ev_row["duration_slots"] or 3)
         ev_data["start_time"] = start_time
         ev_data["end_time"] = end_time_from_start(start_time, dur)
         ev_data["override_reason"] = payload.reason
@@ -311,11 +351,11 @@ def apply_schedule_override(
         cur.execute(
             """
             UPDATE schedule_versions
-            SET revision = revision + 1, updated_at = NOW()
+            SET revision = revision + 1, is_hard_validated = %s, updated_at = NOW()
             WHERE id = %s
             RETURNING revision;
             """,
-            (version_id,),
+            (candidate_report.is_valid, version_id),
         )
         new_revision = int(cur.fetchone()["revision"])
 

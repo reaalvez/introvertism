@@ -258,12 +258,13 @@ class TestLiveSeededAPI(unittest.TestCase):
         assert outcome is not None
         self.assertEqual(outcome[0], "solver_run")
         self.assertEqual(outcome[1], run_id)
-        self.assertEqual(outcome[2], "FEASIBLE")
+        self.assertIn(outcome[2], ("FEASIBLE", "OPTIMAL"))
 
         finished = self.client.get(f"/api/v1/solver-runs/{run_id}", headers=self.admin_headers)
         self.assertEqual(finished.status_code, 200)
-        self.assertEqual(finished.json()["status"], "FEASIBLE")
+        self.assertIn(finished.json()["status"], ("FEASIBLE", "OPTIMAL"))
         self.assertTrue(finished.json()["is_independently_validated"])
+        self.assertEqual(finished.json()["validated_hard_conflicts"], 0)
 
         # Enqueue another run and immediately cancel it
         cancel_target = self.client.post(
@@ -312,6 +313,76 @@ class TestLiveSeededAPI(unittest.TestCase):
         xlsx_res = self.client.get(f"/api/v1/exports/{vid}/download.xlsx", headers=self.admin_headers)
         self.assertEqual(xlsx_res.status_code, 200)
         self.assertTrue(xlsx_res.content.startswith(b"PK"))
+
+    def test_live_ortools_repair_diagnostics_and_benchmark_worker(self) -> None:
+        from app.worker.runner import process_one_job
+
+        terms = self.client.get("/api/v1/terms", headers=self.admin_headers).json()
+        term_id = terms[0]["id"]
+
+        # 1. Real OR-Tools CP-SAT assumption-core diagnosis on active term
+        diag_res = self.client.post(f"/api/v1/diagnostics/{term_id}/diagnose", headers=self.admin_headers)
+        self.assertEqual(diag_res.status_code, 200, diag_res.text)
+        self.assertIn(diag_res.json()["diagnostic_status"], ("PRECHECK_FAILED", "PROVEN_INFEASIBLE", "UNKNOWN_TIME_LIMIT"))
+
+        # 2. Real OR-Tools minimal-change repair on a declared RoomClosure disruption
+        dis_ctx = self.client.get("/api/v1/disruptions", headers=self.admin_headers).json()
+        baseline_id = dis_ctx["baseline"]["id"]
+        room_id = dis_ctx["rooms"][0]["id"]
+        dis_res = self.client.post(
+            "/api/v1/disruptions",
+            headers=self.admin_headers,
+            json={
+                "term_id": term_id,
+                "baseline_version_id": baseline_id,
+                "disruption_type": "RoomClosure",
+                "affected_resource_ids": [room_id],
+                "notes": "Live OR-Tools repair test closure",
+            },
+        )
+        self.assertEqual(dis_res.status_code, 200, dis_res.text)
+        disruption_id = dis_res.json()["id"]
+
+        repair_res = self.client.post(
+            "/api/v1/repairs",
+            headers=self.admin_headers,
+            json={
+                "disruption_id": disruption_id,
+                "baseline_version_id": baseline_id,
+                "allocated_time_seconds": 15,
+                "seed": 42,
+            },
+        )
+        self.assertEqual(repair_res.status_code, 200, repair_res.text)
+        self.assertIn("candidate_version_id", repair_res.json())
+
+        # 3. Real OR-Tools + GA paired-seed benchmark experiment via durable worker
+        exp_res = self.client.post(
+            "/api/v1/experiments",
+            headers=self.admin_headers,
+            json={
+                "term_id": term_id,
+                "name": "Live Solver Engine Verification",
+                "experiment_code": "E1",
+                "algorithms": ["joint_cpsat", "phased_cpsat", "plain_ga"],
+                "seeds": [42],
+                "time_limit_seconds": 5,
+            },
+        )
+        self.assertEqual(exp_res.status_code, 200, exp_res.text)
+        exp_id = exp_res.json()["id"]
+
+        # Drain any queued job until our experiment completes
+        for _ in range(5):
+            outcome = process_one_job(worker_id="bench-test-worker", step_delay_seconds=0.0)
+            if outcome and outcome[0] == "experiment" and outcome[1] == exp_id:
+                self.assertEqual(outcome[2], "Completed")
+                break
+
+        results = self.client.get(f"/api/v1/experiments/{exp_id}/results", headers=self.admin_headers)
+        self.assertEqual(results.status_code, 200, results.text)
+        self.assertEqual(results.json()["status"], "Completed")
+        self.assertEqual(results.json()["completed_runs"], 3)
 
 
 if __name__ == "__main__":

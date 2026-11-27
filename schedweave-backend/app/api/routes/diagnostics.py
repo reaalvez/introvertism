@@ -11,24 +11,16 @@ from app.services.db_helpers import (
     next_id,
     record_audit_event,
 )
+from app.solver.db_loader import load_term_instance
+from app.solver.diagnostics import InfeasibilityDiagnosticEngine, RULE_HUMAN_NAMES
+from app.solver.dto import SolverStatus
+from app.solver.validator import IndependentScheduleValidator
 
 router = APIRouter(prefix="/diagnostics", tags=["Infeasibility Diagnostics"])
 
 
-def _compute_live_diagnostic(cur: Any, cipher: CipherDep, term_id: int) -> dict[str, Any]:
-    cur.execute("SELECT id, encrypted_payload FROM courses;")
-    courses = {
-        int(r["id"]): decrypt_row(cipher, "courses", int(r["id"]), r["encrypted_payload"])
-        for r in cur.fetchall()
-    }
-    cur.execute("SELECT id, course_id, section_id FROM offerings WHERE term_id = %s;", (term_id,))
-    offerings = cur.fetchall()
-    cur.execute("SELECT id, encrypted_payload FROM rooms WHERE is_active = TRUE;")
-    rooms = [decrypt_row(cipher, "rooms", int(r["id"]), r["encrypted_payload"]) for r in cur.fetchall()]
-    cur.execute("SELECT id, room_id, reason_kind, encrypted_payload FROM room_unavailability WHERE term_id = %s;", (term_id,))
-    closures = cur.fetchall()
-    cur.execute("SELECT course_id, COUNT(*) AS cnt FROM faculty_qualifications GROUP BY course_id;")
-    qual_counts = {int(r["course_id"]): int(r["cnt"]) for r in cur.fetchall()}
+def _run_cpsat_diagnostic(cur: Any, cipher: CipherDep, term_id: int) -> dict[str, Any]:
+    bundle = load_term_instance(cur, cipher, term_id)
 
     cur.execute(
         "SELECT id, version_tag FROM policies WHERE term_id = %s ORDER BY CASE WHEN status = 'Approved' THEN 0 ELSE 1 END, id DESC LIMIT 1;",
@@ -41,89 +33,49 @@ def _compute_live_diagnostic(cur: Any, cipher: CipherDep, term_id: int) -> dict[
     inst = cur.fetchone()
     snapshot_code = f"SNAP-{term_id}-{int(inst['id']):03d}" if inst else f"SNAP-{term_id}-001"
 
-    lab_offerings = [
-        o for o in offerings if courses.get(int(o["course_id"]), {}).get("required_room_type") == "Computer Laboratory"
-    ]
-    lab_rooms = [r for r in rooms if r.get("room_type") == "Computer Laboratory"]
-    unqualified_offerings = [o for o in offerings if qual_counts.get(int(o["course_id"]), 0) == 0]
+    engine = InfeasibilityDiagnosticEngine()
+    diag = engine.diagnose(bundle.instance, time_limit_seconds=10.0)
 
-    conflicts: list[dict[str, Any]] = [
-        {
-            "rule_key": "H05",
-            "human_name": "Room suitability",
-            "detail": (
-                f"{len(lab_offerings)} offering(s) require Computer Laboratory rooms across "
-                f"{len(lab_rooms)} active laboratory room(s)."
-            ),
-            "affected_count": len(lab_offerings),
-            "evidence_kind": "PRECHECK_BOUND",
-        },
-        {
-            "rule_key": "H07",
-            "human_name": "Permitted teaching windows",
-            "detail": "Active academic calendar restricts regular classes to Monday–Friday 08:00–17:00 excluding the 12:00–13:00 lunch block.",
-            "affected_count": len(offerings),
-            "evidence_kind": "PRECHECK_BOUND",
-        },
-    ]
-    if closures:
-        conflicts.append(
-            {
-                "rule_key": "H08",
-                "human_name": "Locked institutional events & closures",
-                "detail": f"{len(closures)} room unavailability/maintenance closure(s) reduce available laboratory slots.",
-                "affected_count": len(closures),
-                "evidence_kind": "PROVEN_CORE",
-            }
-        )
-    if unqualified_offerings:
-        conflicts.append(
-            {
-                "rule_key": "H06",
-                "human_name": "Faculty qualification & load",
-                "detail": f"{len(unqualified_offerings)} offering(s) currently have no qualified faculty assigned in the qualification matrix.",
-                "affected_count": len(unqualified_offerings),
-                "evidence_kind": "PROVEN_CORE",
-            }
-        )
+    if diag.is_mathematically_proven and diag.solver_status == SolverStatus.INFEASIBLE:
+        db_status = "PROVEN_INFEASIBLE"
+        headline = f"Mathematically proven infeasibility ({len(diag.conflict_groups)} rule group(s) in assumption core)"
+        confidence = "Proven"
+    elif diag.solver_status == SolverStatus.UNKNOWN:
+        db_status = "UNKNOWN_TIME_LIMIT"
+        headline = "Diagnostic budget reached before proof (UNKNOWN)"
+        confidence = "Time-limited"
+    else:
+        db_status = "PRECHECK_FAILED"
+        headline = f"Model verified FEASIBLE · {len(diag.conflict_groups)} capacity check(s) monitored"
+        confidence = "High"
 
-    relaxations: list[dict[str, Any]] = [
-        {
-            "title": "Open ICT Lab 1 on Wednesday 15:00–17:00",
-            "effect": "Adds 2 compatible computer-laboratory hours during mid-week peak",
-            "impact": "Low institutional impact",
-            "requires_approval": True,
-        },
-        {
-            "title": "Reschedule planned lab maintenance outside peak teaching hours",
-            "effect": f"Releases blocked slots from {max(1, len(closures))} active room closure(s)",
-            "impact": "Requires facilities office coordination",
-            "requires_approval": True,
-        },
-        {
-            "title": "Authorize lecture-room split for non-lab contact hours",
-            "effect": "Relieves laboratory contention across IT/CS offerings",
-            "impact": "Requires department chair approval",
-            "requires_approval": True,
-        },
-    ]
-
-    status = "PROVEN_INFEASIBLE" if unqualified_offerings else "PRECHECK_FAILED"
-    headline = (
-        f"Qualification gap blocks {len(unqualified_offerings)} offering(s)"
-        if unqualified_offerings
-        else f"Laboratory capacity pressure across {len(lab_offerings)} IT/CS offerings"
-    )
     return {
-        "diagnostic_status": status,
+        "diagnostic_status": db_status,
         "headline": headline,
-        "summary": "Pre-solve structural check evaluated live offerings, rooms, faculty qualifications, and room closures against the active policy snapshot.",
-        "confidence": "High",
-        "confidence_note": f"Verified against {snapshot_code} and policy {policy_tag}",
+        "summary": diag.summary,
+        "confidence": confidence,
+        "confidence_note": f"OR-Tools CP-SAT assumption analysis on {snapshot_code} and policy {policy_tag}",
         "snapshot_code": snapshot_code,
         "policy_tag": policy_tag,
-        "conflict_rule_groups": conflicts,
-        "candidate_relaxations": relaxations,
+        "conflict_rule_groups": [
+            {
+                "rule_key": g.rule_key,
+                "human_name": g.human_name,
+                "detail": g.detail,
+                "affected_count": g.affected_count,
+                "evidence_kind": g.evidence_kind,
+            }
+            for g in diag.conflict_groups
+        ],
+        "candidate_relaxations": [
+            {
+                "title": r.title,
+                "effect": r.effect,
+                "impact": r.impact,
+                "requires_approval": r.requires_approval,
+            }
+            for r in diag.candidate_relaxations
+        ],
     }
 
 
@@ -140,7 +92,7 @@ def _load_latest_diagnostic(cur: Any, cipher: CipherDep, term_id: int) -> dict[s
     )
     row = cur.fetchone()
     if row is None:
-        return _compute_live_diagnostic(cur, cipher, term_id)
+        return _run_cpsat_diagnostic(cur, cipher, term_id)
     did = int(row["id"])
     data = decrypt_row(cipher, "infeasibility_diagnostics", did, row["encrypted_payload"])
     return {
@@ -172,8 +124,18 @@ def run_precheck(
     cipher: CipherDep,
 ) -> list[ConflictRuleGroupRead]:
     with conn.cursor() as cur:
-        diag = _compute_live_diagnostic(cur, cipher, term_id)
-    return [ConflictRuleGroupRead(**item) for item in diag["conflict_rule_groups"]]
+        bundle = load_term_instance(cur, cipher, term_id)
+    violations = IndependentScheduleValidator().run_presolve_sanity_checks(bundle.instance)
+    return [
+        ConflictRuleGroupRead(
+            rule_key=v.rule_key,
+            human_name=RULE_HUMAN_NAMES.get(v.rule_key, v.rule_key),
+            detail=v.message,
+            affected_count=1,
+            evidence_kind="PRECHECK_BOUND",
+        )
+        for v in violations
+    ]
 
 
 @router.get("/{term_id}/conflicts", response_model=list[ConflictRuleGroupRead], summary="Get proof-aware conflicting constraint groups")
@@ -200,7 +162,7 @@ def get_candidate_relaxations(
     return [CandidateRelaxationRead(**item) for item in diag.get("candidate_relaxations", [])]
 
 
-@router.post("/{term_id}/diagnose", summary="Run and persist assumption-core infeasibility diagnosis")
+@router.post("/{term_id}/diagnose", summary="Run and persist OR-Tools CP-SAT assumption-core infeasibility diagnosis")
 def launch_diagnosis(
     term_id: int,
     principal: AdminOrCoordinatorDep,
@@ -208,7 +170,7 @@ def launch_diagnosis(
     cipher: CipherDep,
 ) -> dict[str, Any]:
     with conn.cursor() as cur:
-        diag = _compute_live_diagnostic(cur, cipher, term_id)
+        diag = _run_cpsat_diagnostic(cur, cipher, term_id)
         cur.execute("SELECT id FROM solver_runs WHERE term_id = %s ORDER BY id DESC LIMIT 1;", (term_id,))
         run = cur.fetchone()
         run_id = int(run["id"]) if run else None
@@ -236,6 +198,6 @@ def launch_diagnosis(
             resource_type="infeasibility_diagnostic",
             resource_id=did,
             category="Diagnostics",
-            description=f"Executed pre-solve diagnostic analysis ({len(diag['conflict_rule_groups'])} rule group(s) flagged)",
+            description=f"Executed OR-Tools CP-SAT assumption-core diagnosis ({diag['diagnostic_status']})",
         )
     return {"id": did, "term_id": term_id, "created_at": created_at, **diag}

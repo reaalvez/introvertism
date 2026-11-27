@@ -1,0 +1,1 @@
+"""SchedWeave FastAPI backend package."""

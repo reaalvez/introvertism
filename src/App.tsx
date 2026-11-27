@@ -6,8 +6,14 @@ import {
   MoreHorizontal, PanelLeftClose, PanelLeftOpen, Pencil, Play, Plus, RefreshCw,
   Save, Search, Settings2, ShieldCheck, SlidersHorizontal, Sparkles, Users, X
 } from "lucide-react";
+import { Badge } from "@/components/ui/Badge";
+import { Button } from "@/components/ui/Button";
+import { Card } from "@/components/ui/Card";
+import { DataTable } from "@/components/ui/DataTable";
+import { MetricCard } from "@/components/ui/MetricCard";
+import { PageHeader } from "@/components/ui/PageHeader";
+import { Select } from "@/components/ui/Select";
 import { NAV_GROUPS } from "@/config/navigation";
-import { PAGE_META } from "@/config/pageMeta";
 import { getAllowedPages, getDefaultPageForRole, ROLE_AVATARS, ROLES } from "@/config/roles";
 import type { PageId } from "@/types/navigation";
 import type { Role } from "@/types/role";
@@ -17,48 +23,14 @@ import {
   type ScheduleEvent
 } from "./data/mockData";
 
-function Button({ children, variant = "primary", icon, onClick, disabled = false }: {
-  children: ReactNode; variant?: "primary" | "secondary" | "ghost" | "danger"; icon?: ReactNode;
-  onClick?: () => void; disabled?: boolean;
-}) {
-  return <button disabled={disabled} onClick={onClick} className={cn("btn", `btn-${variant}`)}>{icon}{children}</button>;
-}
-
-function Badge({ children, tone = "neutral" }: { children: ReactNode; tone?: string }) {
-  return <span className={cn("badge", `badge-${tone}`)}>{children}</span>;
-}
-
-function Card({ children, className = "" }: { children: ReactNode; className?: string }) {
-  return <section className={cn("card", className)}>{children}</section>;
-}
-
-function PageHeader({ page, action }: { page: PageId; action?: ReactNode }) {
-  return <div className="page-header">
-    <div><h1>{PAGE_META[page][0]}</h1><p>{PAGE_META[page][1]}</p></div>{action}
-  </div>;
-}
-
-function Select({ children, value, onChange, label }: {
-  children: ReactNode; value?: string; onChange?: (v: string) => void; label?: string
-}) {
-  return <label className="select-wrap">{label && <span>{label}</span>}<select value={value} onChange={e => onChange?.(e.target.value)}>{children}</select><ChevronDown size={14}/></label>
-}
-
-function Metric({ label, value, delta, icon, tone = "blue" }: { label: string; value: string; delta: string; icon: ReactNode; tone?: string }) {
-  return <Card className="metric">
-    <div className={cn("metric-icon", tone)}>{icon}</div>
-    <div className="metric-copy"><span>{label}</span><strong>{value}</strong><small>{delta}</small></div>
-  </Card>;
-}
-
 function Dashboard({ go }: { go: (p: PageId) => void }) {
   return <><PageHeader page="dashboard" action={<Button icon={<Download size={16}/>} variant="secondary">Export summary</Button>}/>
     <div className="notice"><span className="notice-dot"/><strong>Prototype dataset</strong><span>All records and optimization outcomes shown are fictional and simulated.</span><X size={16}/></div>
     <div className="metrics-grid">
-      <Metric label="Schedule coverage" value="98.4%" delta="246 of 250 meetings placed" icon={<ClipboardCheck/>}/>
-      <Metric label="Hard conflicts" value="0" delta="Independent validation passed" icon={<ShieldCheck/>} tone="green"/>
-      <Metric label="Faculty assigned" value="42 / 44" delta="2 qualification gaps" icon={<Users/>} tone="violet"/>
-      <Metric label="Room utilization" value="76.2%" delta="+4.8% vs. previous draft" icon={<Building2/>} tone="gold"/>
+      <MetricCard label="Schedule coverage" value="98.4%" delta="246 of 250 meetings placed" icon={<ClipboardCheck/>}/>
+      <MetricCard label="Hard conflicts" value="0" delta="Independent validation passed" icon={<ShieldCheck/>} tone="green"/>
+      <MetricCard label="Faculty assigned" value="42 / 44" delta="2 qualification gaps" icon={<Users/>} tone="violet"/>
+      <MetricCard label="Room utilization" value="76.2%" delta="+4.8% vs. previous draft" icon={<Building2/>} tone="gold"/>
     </div>
     <div className="dashboard-grid">
       <Card className="span-2">
@@ -153,10 +125,6 @@ function Catalog() {
   </>;
 }
 
-function DataTable({headers,rows}:{headers:string[];rows:ReactNode[][]}) {
-  return <div className="table-scroll"><table><thead><tr>{headers.map(h=><th key={h}>{h}</th>)}<th/></tr></thead><tbody>{rows.map((r,i)=><tr key={i}>{r.map((c,j)=><td key={j}>{c}</td>)}<td><button className="icon-btn"><MoreHorizontal size={17}/></button></td></tr>)}</tbody></table></div>;
-}
-
 function FacultyPage() {
   const [selected,setSelected]=useState(0);
   const [slots,setSlots]=useState(new Set(["Monday-08:00","Monday-09:00","Tuesday-10:00","Wednesday-08:00","Thursday-13:00","Friday-10:00"]));
@@ -178,7 +146,7 @@ function FacultyPage() {
 
 function RoomsPage() {
   return <><PageHeader page="rooms" action={<Button icon={<Plus size={16}/>}>Add room</Button>}/>
-    <div className="metrics-grid room-metrics"><Metric label="Total rooms" value="18" delta="15 teaching · 3 laboratories" icon={<Building2/>}/><Metric label="Available today" value="16" delta="2 planned closures" icon={<Check/>} tone="green"/><Metric label="Peak utilization" value="91%" delta="ICT Lab 2 · Wednesday" icon={<Activity/>} tone="gold"/></div>
+    <div className="metrics-grid room-metrics"><MetricCard label="Total rooms" value="18" delta="15 teaching · 3 laboratories" icon={<Building2/>}/><MetricCard label="Available today" value="16" delta="2 planned closures" icon={<Check/>} tone="green"/><MetricCard label="Peak utilization" value="91%" delta="ICT Lab 2 · Wednesday" icon={<Activity/>} tone="gold"/></div>
     <Card><div className="toolbar"><div className="search"><Search size={16}/><input placeholder="Search rooms or buildings..."/></div><Select><option>All room types</option></Select><Select><option>All buildings</option></Select></div>
       <DataTable headers={["Room","Type","Building","Capacity","Features","Utilization"]} rows={rooms.map(r=>[
         <div><strong>{r.room}</strong><small>{r.utilization>88?"High demand":"Available"}</small></div>,r.type,r.building,r.capacity,r.features,
@@ -281,7 +249,7 @@ function Diagnostics() {
 
 function Analytics() {
   return <><PageHeader page="analytics" action={<Select><option>Draft v8</option><option>Published v7</option></Select>}/>
-    <div className="metrics-grid"><Metric label="Coverage" value="98.4%" delta="4 unassigned meetings" icon={<ClipboardCheck/>}/><Metric label="Mean faculty load" value="16.2" delta="MAD 1.8 units" icon={<Users/>} tone="violet"/><Metric label="Room utilization" value="76.2%" delta="Peak Wednesday · 82%" icon={<Building2/>} tone="gold"/><Metric label="Soft penalty" value="1,284" delta="−12.6% from v7" icon={<Activity/>} tone="green"/></div>
+    <div className="metrics-grid"><MetricCard label="Coverage" value="98.4%" delta="4 unassigned meetings" icon={<ClipboardCheck/>}/><MetricCard label="Mean faculty load" value="16.2" delta="MAD 1.8 units" icon={<Users/>} tone="violet"/><MetricCard label="Room utilization" value="76.2%" delta="Peak Wednesday · 82%" icon={<Building2/>} tone="gold"/><MetricCard label="Soft penalty" value="1,284" delta="−12.6% from v7" icon={<Activity/>} tone="green"/></div>
     <div className="analytics-grid"><Card><div className="card-head"><div><h2>Faculty workload distribution</h2><p>Units by comparable full-time faculty cohort</p></div><Badge tone="neutral">Mean 16.2</Badge></div><div className="bar-chart">{[["M. Santos",18],["A. Reyes",17],["L. Cruz",15],["J. Ramos",12],["P. Flores",19],["C. Garcia",16]].map(([n,v])=><div key={n}><span>{n}</span><i><b style={{width:`${Number(v)/21*100}%`}}/></i><strong>{v}</strong></div>)}</div></Card>
       <Card><div className="card-head"><div><h2>Room utilization</h2><p>Used compatible hours by weekday</p></div></div><div className="heatmap">{days.map((d,di)=><div key={d}><strong>{d.slice(0,3)}</strong>{[62,75,84,56,71,81].map((v,i)=><span key={i} style={{opacity:.25+(v+(di*3))*.007}} title={`${Math.min(v+di*3,96)}%`}>{Math.min(v+di*3,96)}</span>)}</div>)}</div><div className="heat-legend"><span>Lower</span><i/><i/><i/><i/><span>Higher</span></div></Card>
       <Card className="span-2"><div className="card-head"><div><h2>Objective improvement trace</h2><p>Simulated best incumbent over elapsed time</p></div><Badge tone="warning">Simulated</Badge></div><svg className="line-chart" viewBox="0 0 900 190" role="img" aria-label="Objective penalty decreasing over time"><path className="gridline" d="M40 30H880M40 75H880M40 120H880M40 165H880"/><polyline points="40,24 100,48 160,68 220,72 280,96 340,102 400,121 460,127 520,141 580,142 640,151 700,158 760,159 820,166 880,170"/><g>{[[40,24],[220,72],[400,121],[580,142],[760,159],[880,170]].map((p,i)=><circle key={i} cx={p[0]} cy={p[1]} r="4"/>)}</g></svg></Card>

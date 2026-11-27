@@ -39,10 +39,12 @@ schedweave-backend/
    ```powershell
    & "C:\Program Files\PostgreSQL\19\bin\createdb.exe" -U postgres schedweave
    ```
-3. Apply the baseline SQL schema:
+3. Apply the baseline SQL schema and seed encrypted PRMSU pilot data:
    ```powershell
-   & "C:\Program Files\PostgreSQL\19\bin\psql.exe" -U postgres -d schedweave -f schedweave-backend/app/db/migrations/0001_initial_schema.sql
+   $env:PYTHONPATH = "schedweave-backend"
+   .\.venv\Scripts\python.exe -m app.db.seed
    ```
+   *(Local dev accounts use password `SchedWeave!2026`: `admin@prmsu.edu.ph`, `coordinator@prmsu.edu.ph`, `msantos@prmsu.edu.ph`, `researcher@prmsu.edu.ph`.)*
 4. Start the FastAPI server:
    ```powershell
    .\.venv\Scripts\uvicorn.exe app.main:app --app-dir schedweave-backend --reload --port 8000

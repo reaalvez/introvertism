@@ -100,3 +100,21 @@ export function fetchNotifications(): Promise<ApiNotification[]> {
 export function markNotificationRead(id: number): Promise<{ id: number; status: string }> {
   return apiRequest(`/notifications/${id}/read`, { method: "POST" });
 }
+
+export type ApiSearchResult = {
+  kind: string;
+  id: number;
+  title: string;
+  subtitle: string;
+  page: PageId;
+};
+
+export type ApiSearchResponse = {
+  query: string;
+  term_id: number;
+  results: ApiSearchResult[];
+};
+
+export function fetchGlobalSearch(query: string): Promise<ApiSearchResponse> {
+  return apiRequest<ApiSearchResponse>(`/search?q=${encodeURIComponent(query)}`);
+}

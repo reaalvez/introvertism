@@ -10,6 +10,8 @@ type AppShellProps = {
   activePage: PageId;
   allowedPages: readonly PageId[];
   user: AuthUser;
+  selectedTermId: number | null;
+  onSelectTerm: (termId: number | null) => void;
   onSelectPage: (page: PageId) => void;
   onLogout: () => void;
   children: ReactNode;
@@ -19,6 +21,8 @@ export function AppShell({
   activePage,
   allowedPages,
   user,
+  selectedTermId,
+  onSelectTerm,
   onSelectPage,
   onLogout,
   children,
@@ -50,7 +54,14 @@ export function AppShell({
         onToggleCollapsed={toggleCollapsed}
       />
       <div className={cn("main-wrap", collapsed && "wide")}>
-        <Topbar user={user} onOpenMobile={openMobile} onLogout={onLogout} />
+        <Topbar
+          user={user}
+          selectedTermId={selectedTermId}
+          onSelectTerm={onSelectTerm}
+          onSelectPage={handleSelectPage}
+          onOpenMobile={openMobile}
+          onLogout={onLogout}
+        />
         <main className="content">{children}</main>
       </div>
     </div>

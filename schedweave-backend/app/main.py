@@ -2,7 +2,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 import logging
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.router import api_router
@@ -10,6 +10,7 @@ from app.core.config import Settings, get_settings
 from app.core.crypto import build_cipher
 from app.core.exceptions import register_exception_handlers
 from app.core.logging import configure_logging
+from app.services.db_helpers import REQUEST_TERM_ID
 
 logger = logging.getLogger("schedweave.api")
 
@@ -53,6 +54,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
+    @app.middleware("http")
+    async def bind_requested_term_context(request: Request, call_next):  # type: ignore[no-untyped-def]
+        raw_term = request.headers.get("X-Term-Id")
+        parsed_term: int | None = None
+        if raw_term:
+            try:
+                val = int(raw_term)
+                if val > 0:
+                    parsed_term = val
+            except ValueError:
+                parsed_term = None
+        token = REQUEST_TERM_ID.set(parsed_term)
+        try:
+            return await call_next(request)
+        finally:
+            REQUEST_TERM_ID.reset(token)
 
     register_exception_handlers(app)
     app.include_router(api_router, prefix=cfg.api_v1_prefix)

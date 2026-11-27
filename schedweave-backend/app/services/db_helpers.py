@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextvars import ContextVar
 import hashlib
 import json
 from typing import Any
@@ -11,6 +12,8 @@ import psycopg
 from app.core.crypto import AES256GCMCipher, EncryptionContext
 from app.core.exceptions import NotFoundError
 from app.core.security import AuthenticatedPrincipal
+
+REQUEST_TERM_ID: ContextVar[int | None] = ContextVar("request_term_id", default=None)
 
 DAY_NAMES: tuple[str, ...] = (
     "Monday",
@@ -112,7 +115,24 @@ def decrypt_row(
     return dict(cipher.decrypt_json(raw, context=ctx))
 
 
-def get_active_term_row(cur: psycopg.Cursor[dict[str, Any]]) -> dict[str, Any]:
+def get_active_term_row(
+    cur: psycopg.Cursor[dict[str, Any]],
+    term_id: int | None = None,
+) -> dict[str, Any]:
+    requested_id = term_id if term_id is not None else REQUEST_TERM_ID.get()
+    if requested_id is not None:
+        cur.execute(
+            """
+            SELECT id, timezone, is_active, is_archived, official_version_id, revision, encrypted_payload
+            FROM terms
+            WHERE id = %s;
+            """,
+            (requested_id,),
+        )
+        requested_row = cur.fetchone()
+        if requested_row is not None:
+            return requested_row
+
     cur.execute(
         """
         SELECT id, timezone, is_active, is_archived, official_version_id, revision, encrypted_payload
@@ -127,8 +147,11 @@ def get_active_term_row(cur: psycopg.Cursor[dict[str, Any]]) -> dict[str, Any]:
     return row
 
 
-def get_active_term_id(cur: psycopg.Cursor[dict[str, Any]]) -> int:
-    return int(get_active_term_row(cur)["id"])
+def get_active_term_id(
+    cur: psycopg.Cursor[dict[str, Any]],
+    term_id: int | None = None,
+) -> int:
+    return int(get_active_term_row(cur, term_id=term_id)["id"])
 
 
 def get_latest_version_row(

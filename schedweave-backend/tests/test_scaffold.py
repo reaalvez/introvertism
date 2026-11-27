@@ -215,6 +215,20 @@ class TestLiveSeededAPI(unittest.TestCase):
         admin_portal = self.client.get("/api/v1/portal/schedule", headers=self.admin_headers).json()
         self.assertEqual(admin_portal["profile"]["full_name"], "Admin Scheduler")
 
+        # Global search & X-Term-Id context switching
+        search_res = self.client.get("/api/v1/search?q=ICT", headers=self.admin_headers)
+        self.assertEqual(search_res.status_code, 200, search_res.text)
+        self.assertGreater(len(search_res.json()["results"]), 0)
+
+        if len(terms) > 1:
+            second_term_id = terms[1]["id"]
+            switched = self.client.get(
+                "/api/v1/dashboard/overview",
+                headers={**self.admin_headers, "X-Term-Id": str(second_term_id)},
+            )
+            self.assertEqual(switched.status_code, 200, switched.text)
+            self.assertEqual(switched.json()["term_id"], second_term_id)
+
 
 if __name__ == "__main__":
     unittest.main()

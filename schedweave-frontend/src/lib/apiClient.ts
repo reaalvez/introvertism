@@ -3,6 +3,30 @@ const API_BASE_URL =
   "/api/v1";
 
 export const AUTH_TOKEN_STORAGE_KEY = "schedweave.auth.token";
+export const SELECTED_TERM_STORAGE_KEY = "schedweave.selected.termId";
+
+export function getSelectedTermId(): number | null {
+  try {
+    const raw = window.sessionStorage.getItem(SELECTED_TERM_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = Number(raw);
+    return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+export function setSelectedTermId(termId: number | null): void {
+  try {
+    if (termId && termId > 0) {
+      window.sessionStorage.setItem(SELECTED_TERM_STORAGE_KEY, String(termId));
+    } else {
+      window.sessionStorage.removeItem(SELECTED_TERM_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage failures in restricted browser contexts.
+  }
+}
 
 export class ApiError extends Error {
   status: number;
@@ -96,6 +120,11 @@ export async function apiRequest<T>(
     }
   }
 
+  const selectedTermId = getSelectedTermId();
+  if (selectedTermId !== null && !headers.has("X-Term-Id")) {
+    headers.set("X-Term-Id", String(selectedTermId));
+  }
+
   const normalizedPath = path.startsWith("/") ? path : `/${path}`;
   let response: Response;
   try {
@@ -134,6 +163,10 @@ export async function apiDownloadFile(
   const token = getStoredToken();
   if (token) {
     headers.set("Authorization", `Bearer ${token}`);
+  }
+  const selectedTermId = getSelectedTermId();
+  if (selectedTermId !== null) {
+    headers.set("X-Term-Id", String(selectedTermId));
   }
   const normalizedPath = path.startsWith("/api/v1")
     ? path

@@ -17,6 +17,7 @@ from app.api.routes import (
     repairs,
     rooms,
     schedules,
+    search,
     solver_runs,
     terms,
 )
@@ -41,3 +42,4 @@ api_router.include_router(experiments.router)
 api_router.include_router(exports.router)
 api_router.include_router(portal.router)
 api_router.include_router(audit.router)
+api_router.include_router(search.router)

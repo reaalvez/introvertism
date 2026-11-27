@@ -3,6 +3,8 @@
   "private": true,
   "scripts": {
     "dev": "npm --prefix schedweave-frontend run dev --",
+    "dev:frontend": "npm --prefix schedweave-frontend run dev --",
+    "dev:backend": "uvicorn app.main:app --app-dir schedweave-backend --reload --port 8000",
     "build": "npm --prefix schedweave-frontend run build --",
     "preview": "npm --prefix schedweave-frontend run preview --",
     "format": "npm --prefix schedweave-frontend run format --"

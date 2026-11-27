@@ -11,7 +11,6 @@ export function LoginBrandPanel() {
         </span>
       </div>
       <div>
-        <Badge tone="warning">Academic scheduling intelligence</Badge>
         <h1>
           Build better timetables.
           <br />
@@ -22,7 +21,7 @@ export function LoginBrandPanel() {
           academic resource planning.
         </p>
       </div>
-      <footer>Frontend prototype · Optimization outcomes are simulated</footer>
+      <footer></footer>
     </section>
   );
 }

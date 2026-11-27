@@ -1,5 +1,12 @@
-import { useState } from "react";
-import { FlaskConical, Play, X } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import { FlaskConical, Play } from "lucide-react";
+import {
+  createExperiment,
+  downloadExperimentCsv,
+  fetchExperiments,
+  type ApiExperiment,
+} from "@/api/operations";
+import { fetchTermInstances, fetchTerms } from "@/api/terms";
 import { Button } from "@/components/ui/Button";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { BenchmarkComparisonCard } from "@/pages/benchmarks/BenchmarkComparisonCard";
@@ -7,7 +14,78 @@ import { ExperimentControlsCard } from "@/pages/benchmarks/ExperimentControlsCar
 import { ReproducibilityCard } from "@/pages/benchmarks/ReproducibilityCard";
 
 export function BenchmarksPage() {
+  const [experiments, setExperiments] = useState<ApiExperiment[]>([]);
+  const [selectedExpId, setSelectedExpId] = useState<number | null>(null);
+  const [termId, setTermId] = useState<number>(1);
+  const [instanceId, setInstanceId] = useState<number>(1);
+  const [repetitions, setRepetitions] = useState(5);
+  const [timeBudget, setTimeBudget] = useState(300);
+  const [baseSeed, setBaseSeed] = useState(104729);
   const [running, setRunning] = useState(false);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+
+  const loadExperiments = useCallback(async () => {
+    try {
+      const [expList, terms] = await Promise.all([
+        fetchExperiments(),
+        fetchTerms(),
+      ]);
+      setExperiments(expList);
+      setSelectedExpId((prev) =>
+        prev && expList.some((e) => e.id === prev) ? prev : (expList[0]?.id ?? null),
+      );
+      const activeTerm = terms.find((t) => t.is_active) ?? terms[0];
+      if (activeTerm) {
+        setTermId(activeTerm.id);
+        const insts = await fetchTermInstances(activeTerm.id);
+        if (insts[0]) setInstanceId(insts[0].id);
+      }
+    } catch (err) {
+      setStatusMessage(
+        err instanceof Error ? err.message : "Failed to load experiments.",
+      );
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadExperiments();
+  }, [loadExperiments]);
+
+  const activeExperiment =
+    experiments.find((e) => e.id === selectedExpId) ?? experiments[0] ?? null;
+
+  const handleLaunchExperiment = async () => {
+    setRunning(true);
+    setStatusMessage(null);
+    try {
+      const seeds = Array.from({ length: Math.min(10, Math.max(1, repetitions)) }, (_, i) => baseSeed + i);
+      const created = await createExperiment({
+        term_id: termId,
+        instance_id: instanceId,
+        name: `Paired-seed comparison · ${new Date().toLocaleDateString()}`,
+        experiment_code: "E1",
+        algorithms: [
+          "joint_cpsat_alns",
+          "joint_cpsat",
+          "phased_cpsat",
+          "plain_ga",
+        ],
+        seeds,
+        time_limit_seconds: timeBudget,
+      });
+      await loadExperiments();
+      setSelectedExpId(created.id);
+      setStatusMessage(
+        `Experiment ${created.code} completed and persisted to PostgreSQL.`,
+      );
+    } catch (err) {
+      setStatusMessage(
+        err instanceof Error ? err.message : "Experiment run failed.",
+      );
+    } finally {
+      setRunning(false);
+    }
+  };
 
   return (
     <>
@@ -15,25 +93,45 @@ export function BenchmarksPage() {
         page="benchmarks"
         action={
           <Button
-            onClick={() => setRunning(!running)}
-            icon={running ? <X size={15} /> : <Play size={15} />}
+            disabled={running}
+            onClick={handleLaunchExperiment}
+            icon={<Play size={15} />}
           >
-            {running ? "Cancel simulated run" : "New experiment"}
+            {running ? "Running paired seeds…" : "New experiment"}
           </Button>
         }
       />
       <div className="notice">
         <FlaskConical size={16} />
-        <strong>Research mode</strong>
+        <strong>Research benchmark ledger</strong>
         <span>
-          Outcomes are fictional prototype data. No comparative performance
-          claim is established.
+          {statusMessage ??
+            "All paired-seed experiment runs, hashes, and CSV exports are persisted encrypted in PostgreSQL."}
         </span>
       </div>
-      <BenchmarkComparisonCard running={running} />
+      <BenchmarkComparisonCard
+        experiments={experiments}
+        experiment={activeExperiment}
+        running={running}
+        onSelectExperiment={setSelectedExpId}
+      />
       <div className="benchmark-bottom">
-        <ExperimentControlsCard />
-        <ReproducibilityCard />
+        <ExperimentControlsCard
+          datasetLabel={activeExperiment?.dataset_label ?? "Active Term Pilot"}
+          repetitions={repetitions}
+          timeBudget={timeBudget}
+          baseSeed={baseSeed}
+          onRepetitionsChange={setRepetitions}
+          onTimeBudgetChange={setTimeBudget}
+          onBaseSeedChange={setBaseSeed}
+        />
+        <ReproducibilityCard
+          records={activeExperiment?.reproducibility ?? []}
+          onExportCsv={() =>
+            activeExperiment && void downloadExperimentCsv(activeExperiment.id)
+          }
+          disabled={!activeExperiment}
+        />
       </div>
     </>
   );

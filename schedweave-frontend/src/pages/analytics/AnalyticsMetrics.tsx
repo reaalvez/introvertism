@@ -1,33 +1,46 @@
 import { Activity, Building2, ClipboardCheck, Users } from "lucide-react";
+import type { ApiAnalyticsSummary } from "@/api/operations";
 import { MetricCard } from "@/components/ui/MetricCard";
 
-export function AnalyticsMetrics() {
+type AnalyticsMetricsProps = {
+  summary: ApiAnalyticsSummary | null;
+};
+
+export function AnalyticsMetrics({ summary }: AnalyticsMetricsProps) {
   return (
     <div className="metrics-grid">
       <MetricCard
         label="Coverage"
-        value="98.4%"
-        delta="4 unassigned meetings"
+        value={summary ? `${summary.coverage_percent}%` : "—"}
+        delta={
+          summary
+            ? `${summary.unassigned_count} unassigned · ${summary.placed_count} placed`
+            : "Loading…"
+        }
         icon={<ClipboardCheck />}
       />
       <MetricCard
         label="Mean faculty load"
-        value="16.2"
-        delta="MAD 1.8 units"
+        value={summary ? String(summary.mean_faculty_load) : "—"}
+        delta={summary ? `MAD ${summary.mad_units} units` : "Loading…"}
         icon={<Users />}
         tone="violet"
       />
       <MetricCard
         label="Room utilization"
-        value="76.2%"
-        delta="Peak Wednesday · 82%"
+        value={summary ? `${summary.room_utilization_percent}%` : "—"}
+        delta={
+          summary
+            ? `Peak ${summary.peak_day} · ${summary.peak_day_percent}%`
+            : "Loading…"
+        }
         icon={<Building2 />}
         tone="gold"
       />
       <MetricCard
         label="Soft penalty"
-        value="1,284"
-        delta="−12.6% from v7"
+        value={summary ? Math.round(summary.soft_penalty).toLocaleString() : "—"}
+        delta={summary ? `Run ${summary.solver_run_code}` : "Loading…"}
         icon={<Activity />}
         tone="green"
       />

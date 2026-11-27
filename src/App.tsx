@@ -1,10 +1,8 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import {
-  Activity, AlertTriangle, ArrowRight, Bell, Building2,
-  Check, ChevronDown, CircleHelp, ClipboardCheck, Clock3, Download,
-  FlaskConical, LockKeyhole, LogOut, Menu, PanelLeftClose, PanelLeftOpen, Play,
-  Plus, RefreshCw, Save, Search, Settings2, ShieldCheck, SlidersHorizontal,
-  Sparkles, Users, X
+  Activity, ArrowRight, Bell, Building2, Check, ChevronDown, ClipboardCheck,
+  Clock3, Download, FlaskConical, LogOut, Menu, PanelLeftClose, PanelLeftOpen,
+  Play, Plus, Save, Search, ShieldCheck, Users, X
 } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -22,93 +20,21 @@ import {
   OBJECTIVE_TRACE_POINTS,
 } from "@/data/analyticsData";
 import { BENCHMARK_METHODS, REPRODUCIBILITY_RECORDS } from "@/data/benchmarksData";
-import { CANDIDATE_RELAXATIONS, CONFLICT_RULE_GROUPS } from "@/data/diagnosticsData";
-import { SIMULATION_LOG_LINES, SIMULATION_TRACE_BARS } from "@/data/generationData";
 import { PORTAL_PREFERENCE_OPTIONS, PORTAL_PREFERENCE_SUMMARY } from "@/data/portalData";
-import { REPAIR_DIFF_ITEMS, REPAIR_STEPS } from "@/data/repairData";
-import { WORKSPACE_DAY_DATES, WORKSPACE_SECTION_FILTERS } from "@/data/workspaceData";
 import { CatalogPage } from "@/pages/catalog/CatalogPage";
 import { ConstraintsPage } from "@/pages/constraints/ConstraintsPage";
 import { DashboardPage } from "@/pages/dashboard/DashboardPage";
+import { DiagnosticsPage } from "@/pages/diagnostics/DiagnosticsPage";
 import { FacultyPage } from "@/pages/faculty/FacultyPage";
+import { GenerationPage } from "@/pages/generation/GenerationPage";
+import { RepairPage } from "@/pages/repair/RepairPage";
 import { RoomsPage } from "@/pages/rooms/RoomsPage";
 import { TermsPage } from "@/pages/terms/TermsPage";
+import { WorkspacePage } from "@/pages/workspace/WorkspacePage";
 import type { PageId } from "@/types/navigation";
 import type { Role } from "@/types/role";
 import { cn } from "@/utils/cn";
-import {
-  days, faculty, rooms, scheduleEvents, times,
-  type ScheduleEvent
-} from "./data/mockData";
-
-function GenerationPage() {
-  const [running,setRunning]=useState(false); const [progress,setProgress]=useState(0); const [done,setDone]=useState(false);
-  useEffect(()=>{if(!running)return;const id=setInterval(()=>setProgress(p=>{if(p>=100){clearInterval(id);setRunning(false);setDone(true);return 100}return p+4}),120);return()=>clearInterval(id)},[running]);
-  return <><PageHeader page="generate" action={<Badge tone="warning"><Sparkles size={12}/> Simulation only</Badge>}/>
-    <div className="generate-layout">
-      <Card><div className="card-head"><div><h2>Run configuration</h2><p>Create a reproducible optimization job</p></div><Settings2 size={18}/></div>
-        <div className="stack-form">
-          <Select label="Frozen input snapshot"><option>SNAP-2026-1-008 · validated</option></Select>
-          <Select label="Algorithm"><option>Joint CP-SAT + adaptive ALNS</option><option>Joint CP-SAT only</option><option>Phased CP-SAT baseline</option></Select>
-          <div className="form-grid"><label><span>Time budget</span><input value="15 minutes" readOnly/></label><label><span>Random seed</span><input value="104729" readOnly/></label></div>
-          <Select label="Policy profile"><option>POL-2026-1.4 · Balanced quality</option></Select>
-          <label className="check-row"><input type="checkbox" defaultChecked/><span><strong>Use previous schedule as solution hint</strong><small>Warm-start from Approved v7</small></span></label>
-          <label className="check-row"><input type="checkbox"/><span><strong>Allow partial diagnostic schedule</strong><small>Cannot be published without approved exception</small></span></label>
-        </div>
-        <Button disabled={running} onClick={()=>{setProgress(0);setDone(false);setRunning(true)}} icon={<Play size={16}/>}>{running?"Simulation running…":"Queue simulated generation"}</Button>
-      </Card>
-      <Card className="run-monitor"><div className="card-head"><div><h2>Run SW-0843</h2><p>Joint CP-SAT + adaptive ALNS</p></div><Badge tone={done?"success":running?"blue":"neutral"}>{done?"FEASIBLE":running?"RUNNING":"QUEUED"}</Badge></div>
-        <div className="simulation-label"><Sparkles size={15}/><span><strong>Simulated result</strong> — no optimization engine is connected.</span></div>
-        <div className="run-stage">
-          <div className="progress large"><span style={{width:`${progress}%`}}/></div><strong>{progress}%</strong>
-          <p>{done?"Validated incumbent ready for review":running?progress<28?"Building coordinated time, room, and faculty model…":progress<65?"Searching for first feasible incumbent…":"Adaptive neighborhood refinement…":"Waiting to begin"}</p>
-        </div>
-        <div className="run-stats"><span><small>Best objective</small><strong>{done?"1,196":running?Math.round(2800-progress*15).toLocaleString():"—"}</strong></span><span><small>Unassigned</small><strong>{progress>50?"2":"—"}</strong></span><span><small>Hard conflicts</small><strong>{progress>70?"0":"—"}</strong></span><span><small>Elapsed</small><strong>{running?"06:42":"00:00"}</strong></span></div>
-        <div className="trace-chart">{SIMULATION_TRACE_BARS.map((h,i)=><i key={i} style={{height:`${Math.min(h,progress)}%`}}/>)}</div>
-        <div className="log-lines">{SIMULATION_LOG_LINES.map(line=><span key={line.time}><time>{line.time}</time> {line.message}</span>)}</div>
-      </Card>
-    </div>
-  </>;
-}
-
-function Workspace() {
-  const [events,setEvents]=useState(scheduleEvents); const [filter,setFilter]=useState("All sections"); const [edit,setEdit]=useState<ScheduleEvent|null>(null);
-  const visible=filter==="All sections"?events:events.filter(e=>e.section===filter);
-  return <><PageHeader page="workspace" action={<><Button variant="secondary" icon={<RefreshCw size={15}/>}>Version history</Button><Button icon={<Check size={15}/>}>Submit for review</Button></>}/>
-    <div className="workspace-bar"><div><Badge tone="warning">Draft v8</Badge><span>Last saved 4 minutes ago</span></div><div><Select value={filter} onChange={setFilter}>{WORKSPACE_SECTION_FILTERS.map(f=><option key={f}>{f}</option>)}</Select><Button variant="secondary" icon={<SlidersHorizontal size={15}/>}>Filters</Button></div></div>
-    <Card className="timetable-card">
-      <div className="timetable"><div className="time-head"/>{days.map(d=><div className="day-head" key={d}><strong>{d}</strong><span>{WORKSPACE_DAY_DATES[d]}</span></div>)}{times.slice(0,7).map((t,ti)=><div className="time-row" style={{gridRow:ti+2}} key={t}>{t}</div>)}{days.map((d,di)=>times.slice(0,7).map((t,ti)=><div className="grid-cell" style={{gridColumn:di+2,gridRow:ti+2}} key={d+t}/>))}
-        {visible.map(e=>{const di=days.indexOf(e.day),ti=times.indexOf(e.time);return <button onClick={()=>setEdit(e)} key={e.id} className={cn("event",e.color)} style={{gridColumn:di+2,gridRow:`${ti+2} / span 2`}}><span>{e.code}</span><strong>{e.title}</strong><small>{e.section} · {e.room}</small><small>{e.faculty}</small></button>})}
-      </div>
-      <div className="timetable-footer"><span><i className="blue"/>Lecture</span><span><i className="teal"/>Computer laboratory</span><span><i className="violet"/>Project / flexible</span><span><i className="gold"/>General education</span><span className="push"><ShieldCheck size={15}/> Independently validated · 0 hard conflicts</span></div>
-    </Card>
-    {edit&&<div className="modal-backdrop" onMouseDown={()=>setEdit(null)}><div className="modal" onMouseDown={e=>e.stopPropagation()}><div className="card-head"><div><Badge tone="blue">{edit.code}</Badge><h2>Edit scheduled event</h2></div><button className="icon-btn" onClick={()=>setEdit(null)}><X size={18}/></button></div><p>{edit.title} · {edit.section}</p><div className="form-grid"><Select label="Day" value={edit.day} onChange={v=>setEdit({...edit,day:v})}>{days.map(d=><option key={d}>{d}</option>)}</Select><Select label="Start time" value={edit.time} onChange={v=>setEdit({...edit,time:v})}>{times.map(t=><option key={t}>{t}</option>)}</Select><Select label="Room" value={edit.room} onChange={v=>setEdit({...edit,room:v})}>{rooms.map(r=><option key={r.room}>{r.room}</option>)}</Select><Select label="Faculty" value={edit.faculty} onChange={v=>setEdit({...edit,faculty:v})}>{faculty.map(f=><option key={f.name}>{f.name}</option>)}</Select></div><div className="inline-note success"><ShieldCheck size={17}/><span><strong>Proposed move is valid</strong><small>No hard conflicts · estimated soft penalty +8</small></span></div><label className="check-row"><input type="checkbox"/><span><strong>Pin this manual edit</strong><small>Future runs must respect this placement.</small></span></label><div className="modal-actions"><Button variant="secondary" onClick={()=>setEdit(null)}>Cancel</Button><Button onClick={()=>{setEvents(events.map(e=>e.id===edit.id?edit:e));setEdit(null)}} icon={<Save size={15}/>}>Commit change</Button></div></div></div>}
-  </>;
-}
-
-function RepairPage() {
-  const [step,setStep]=useState(1);
-  return <><PageHeader page="repair" action={<Badge tone="warning"><Sparkles size={12}/> Simulated repair</Badge>}/>
-    <div className="repair-steps">{REPAIR_STEPS.map((s,i)=><div className={cn(i+1<=step&&"active")} key={s}><span>{i+1<step?<Check size={14}/>:i+1}</span><strong>{s}</strong></div>)}</div>
-    {step<3?<div className="generate-layout"><Card><div className="card-head"><div><h2>{step===1?"Disruption details":"Protection & movement budget"}</h2><p>Baseline: Published v7 · Aug 4, 2026</p></div></div>{step===1?<div className="stack-form"><Select label="Disruption type"><option>Room unavailable</option><option>Faculty unavailable</option><option>Slot blocked</option><option>Section added</option></Select><Select label="Affected resource"><option>ICT Lab 2</option></Select><div className="form-grid"><label><span>Effective from</span><input type="date" defaultValue="2026-08-17"/></label><label><span>Until</span><input type="date" defaultValue="2026-08-21"/></label></div><label><span>Reason</span><textarea defaultValue="Network infrastructure maintenance and laboratory rewiring."/></label></div>:<div className="stack-form"><label><span>Maximum changed classes</span><input type="range" min="2" max="20" defaultValue="8"/></label><label className="check-row"><input type="checkbox" defaultChecked/><span><strong>Freeze unaffected Monday classes</strong><small>Protect 38 scheduled events from movement.</small></span></label><label className="check-row"><input type="checkbox" defaultChecked/><span><strong>Escalating repair radius</strong><small>Widen neighborhood only when local repair fails.</small></span></label></div>}<Button onClick={()=>setStep(step+1)} icon={<ArrowRight size={15}/>}>Continue</Button></Card><Card><h2>Impact preview</h2><div className="impact-number">4</div><p className="center">sessions directly affected</p><div className="impact-list"><span><strong>2</strong> faculty</span><span><strong>3</strong> sections</span><span><strong>1</strong> room</span></div><div className="inline-note"><ShieldCheck size={17}/><span><strong>Published schedule remains authoritative</strong><small>No changes apply until the repair is reviewed and approved.</small></span></div></Card></div>:
-      <Card><div className="card-head"><div><h2>Proposed minimal-change diff</h2><p>4 forced changes · 2 discretionary ripple changes · 244 events preserved</p></div><Badge tone="success">FEASIBLE</Badge></div><div className="simulation-label"><Sparkles size={15}/><span>This is a simulated repair proposal, not an actual solver result.</span></div>
-        <div className="diff-list">{REPAIR_DIFF_ITEMS.map(r=><div className="diff-row" key={r.title}><div><strong>{r.title}</strong><Badge tone={r.kind==="Forced"?"danger":"warning"}>{r.kind}</Badge></div><span><small>Before</small>{r.before}</span><ArrowRight size={17}/><span><small>After</small>{r.after}</span><span><small>Reason</small>{r.reason}</span><button className="icon-btn"><LockKeyhole size={16}/></button></div>)}</div><div className="approval-bar"><span><ShieldCheck size={18}/><span><strong>Hard validation passed</strong><small>0 room, faculty, or section conflicts</small></span></span><div><Button variant="secondary" onClick={()=>setStep(1)}>Discard</Button><Button onClick={()=>setStep(4)} icon={<Check size={15}/>}>{step===4?"Approved":"Approve repair draft"}</Button></div></div>
-      </Card>}
-  </>;
-}
-
-function Diagnostics() {
-  const [expanded,setExpanded]=useState(0);
-  return <><PageHeader page="diagnostics" action={<Button variant="secondary" icon={<Download size={15}/>}>Export report</Button>}/>
-    <div className="diagnostic-banner"><span><AlertTriangle size={22}/></span><div><Badge tone="danger">INFEASIBLE · PROVEN</Badge><h2>Lab capacity conflict for BSIT second-year offerings</h2><p>Under the exact policy snapshot and input model, the selected constraint groups cannot all hold simultaneously.</p></div><div><small>Diagnostic confidence</small><strong>High</strong><small>Sufficient core · not necessarily minimal</small></div></div>
-    <div className="diagnostic-layout"><Card><div className="card-head"><div><h2>Conflicting rule groups</h2><p>Core extracted from controlled assumption groups</p></div></div>
-      {CONFLICT_RULE_GROUPS.map((x,i)=><button className="core-row" onClick={()=>setExpanded(i===expanded?-1:i)} key={x.code}><span className="rule-code hard">{x.code}</span><span><strong>{x.name}</strong><small>{x.detail}</small>{expanded===i&&<p>Evidence verified against input snapshot SNAP-2026-1-008 and policy POL-2026-1.4.</p>}</span><Badge tone="danger">{x.countLabel}</Badge><ChevronDown size={16}/></button>)}
-    </Card><Card><div className="card-head"><div><h2>Candidate relaxations</h2><p>Administrative options · not automatic policy changes</p></div></div>
-      <div className="relaxations">{CANDIDATE_RELAXATIONS.map((r,i)=><div key={r.title}><span>{i+1}</span><div><strong>{r.title}</strong><p>{r.effect}</p><small>{r.impact}</small></div><button className="link">Evaluate</button></div>)}</div>
-      <div className="proof-note"><CircleHelp size={18}/><p><strong>What this result means</strong>This run proves infeasibility only for the exact frozen model. Suggestions are candidate relaxations and require institutional review.</p></div>
-    </Card></div>
-  </>;
-}
+import { days, scheduleEvents, times } from "./data/mockData";
 
 function Analytics() {
   return <><PageHeader page="analytics" action={<Select><option>Draft v8</option><option>Published v7</option></Select>}/>
@@ -156,7 +82,7 @@ function App() {
   const allowed = useMemo(()=>getAllowedPages(role),[role]);
   useEffect(()=>{if(!allowed.includes(page))setPage(getDefaultPageForRole(role))},[role]);
   if(!loggedIn)return <Login onLogin={r=>{setRole(r);setLoggedIn(true)}}/>;
-  const content:Record<PageId,ReactNode>={dashboard:<DashboardPage onNavigate={setPage}/>,terms:<TermsPage/>,catalog:<CatalogPage/>,faculty:<FacultyPage/>,rooms:<RoomsPage/>,constraints:<ConstraintsPage/>,generate:<GenerationPage/>,workspace:<Workspace/>,repair:<RepairPage/>,diagnostics:<Diagnostics/>,analytics:<Analytics/>,benchmarks:<Benchmarks/>,portal:<FacultyPortal/>};
+  const content:Record<PageId,ReactNode>={dashboard:<DashboardPage onNavigate={setPage}/>,terms:<TermsPage/>,catalog:<CatalogPage/>,faculty:<FacultyPage/>,rooms:<RoomsPage/>,constraints:<ConstraintsPage/>,generate:<GenerationPage/>,workspace:<WorkspacePage/>,repair:<RepairPage/>,diagnostics:<DiagnosticsPage/>,analytics:<Analytics/>,benchmarks:<Benchmarks/>,portal:<FacultyPortal/>};
   return <div className="app-shell">
     {mobile&&<button className="mobile-overlay" onClick={()=>setMobile(false)} aria-label="Close navigation"/>}
     <aside className={cn("sidebar",collapsed&&"collapsed",mobile&&"mobile-open")}>

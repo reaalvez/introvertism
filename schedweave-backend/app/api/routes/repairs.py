@@ -338,6 +338,28 @@ def create_repair_run(
                 run_blob,
             ),
         )
+        rm_id = next_id(cur, "run_metrics")
+        rm_key, rm_blob = encrypt_row(
+            cipher,
+            "run_metrics",
+            rm_id,
+            {
+                "operator": "minimal_change_repair",
+                "candidate_obj": outcome.objective.total_soft_penalty,
+                "best_obj": outcome.objective.total_soft_penalty,
+                "reward": 5 if outcome.status in (SolverStatus.OPTIMAL, SolverStatus.FEASIBLE) else 0,
+                "message": outcome.termination_reason,
+            },
+        )
+        cur.execute(
+            """
+            INSERT INTO run_metrics (
+                id, solver_run_id, iteration, elapsed_seconds, encryption_key_id, encrypted_payload
+            )
+            VALUES (%s, %s, 1, %s, %s, %s);
+            """,
+            (rm_id, run_id, outcome.elapsed_seconds, rm_key, rm_blob),
+        )
 
         # Create candidate Draft schedule version with repaired events
         cur.execute("SELECT COALESCE(MAX(revision), 0) AS max_rev FROM schedule_versions WHERE term_id = %s;", (term_id,))

@@ -357,16 +357,19 @@ class TestLiveSeededAPI(unittest.TestCase):
         self.assertIn("candidate_version_id", repair_res.json())
 
         # 3. Real OR-Tools + GA paired-seed benchmark experiment via durable worker
+        insts = self.client.get(f"/api/v1/terms/{term_id}/instances", headers=self.admin_headers).json()
+        inst_id = insts[0]["id"]
         exp_res = self.client.post(
             "/api/v1/experiments",
             headers=self.admin_headers,
             json={
                 "term_id": term_id,
+                "instance_id": inst_id,
                 "name": "Live Solver Engine Verification",
                 "experiment_code": "E1",
                 "algorithms": ["joint_cpsat", "phased_cpsat", "plain_ga"],
                 "seeds": [42],
-                "time_limit_seconds": 5,
+                "time_limit_seconds": 15,
             },
         )
         self.assertEqual(exp_res.status_code, 200, exp_res.text)

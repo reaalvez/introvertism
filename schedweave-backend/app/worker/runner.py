@@ -94,6 +94,16 @@ def _dispatch_algorithm(
             hints=hints,
             allow_partial=allow_partial,
         )
+        if on_checkpoint:
+            on_checkpoint(
+                0,
+                incumbent.elapsed_seconds,
+                "joint_cpsat_init",
+                incumbent.objective.total_soft_penalty,
+                incumbent.objective.total_soft_penalty,
+                5 if incumbent.status in (SolverStatus.OPTIMAL, SolverStatus.FEASIBLE) else 0,
+                incumbent.termination_reason,
+            )
         if incumbent.status not in (SolverStatus.FEASIBLE, SolverStatus.OPTIMAL):
             return incumbent
         alns = AdaptiveALNSImprover(
@@ -155,6 +165,16 @@ def _dispatch_algorithm(
         hints=hints,
         allow_partial=allow_partial,
     )
+    if on_checkpoint:
+        on_checkpoint(
+            0,
+            incumbent.elapsed_seconds,
+            "joint_cpsat_init",
+            incumbent.objective.total_soft_penalty,
+            incumbent.objective.total_soft_penalty,
+            5 if incumbent.status in (SolverStatus.OPTIMAL, SolverStatus.FEASIBLE) else 0,
+            incumbent.termination_reason,
+        )
     if incumbent.status not in (SolverStatus.FEASIBLE, SolverStatus.OPTIMAL):
         return incumbent
 

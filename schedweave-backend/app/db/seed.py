@@ -279,6 +279,7 @@ def seed_database() -> dict[str, int]:
                 ("GE 104", "Mathematics in the Modern World", "GE", None, 3.0, 3.0, 0.0, "Lecture Room"),
                 ("GE 105", "Purposive Communication", "GE", None, 3.0, 3.0, 0.0, "Lecture Room"),
                 ("GE 108", "Ethics", "GE", None, 3.0, 3.0, 0.0, "Lecture Room"),
+                ("PE 101", "PATHFit 1 — Movement Competency", "GE", None, 2.0, 2.0, 0.0, "Lecture Room"),
             ]
             course_ids: dict[str, int] = {}
             for code, title, dept_code, prog_code, units, lec_h, lab_h, room_type in courses_spec:
@@ -427,7 +428,7 @@ def seed_database() -> dict[str, int]:
                 ),
                 (
                     "EMP-004", "Dr. Jose Ramos", "JR", "GE", None, "FullTime", 18.0, 0.0, "Available",
-                    ["GE 108", "GE 105", "GE 104"],
+                    ["GE 108", "GE 105", "GE 104", "PE 101"],
                     [{"day_index": 1, "start_time": "15:00"}],
                     [
                         {"day_index": 0, "start_time": "09:00", "level": "Preferred", "rank": 1},
@@ -516,7 +517,7 @@ def seed_database() -> dict[str, int]:
                 ),
                 (
                     "EMP-011", "Prof. Rafael Mendoza", "RM", "GE", None, "FullTime", 18.0, 0.0, "Available",
-                    ["GE 104", "GE 105", "GE 108", "CS 211"],
+                    ["GE 104", "GE 105", "GE 108", "CS 211", "PE 101"],
                     [{"day_index": 4, "start_time": "13:00"}],
                     [
                         {"day_index": 0, "start_time": "11:00", "level": "Preferred", "rank": 1},
@@ -765,53 +766,59 @@ def seed_database() -> dict[str, int]:
             counts["policy_rules"] = len(policy_rules_spec)
 
             # 10. Unscheduled Offerings & Meeting Requirements (pure inputs — no hardcoded times, rooms, or faculty)
-            # Default durations derive directly from each course's LEC + LAB hours (3h–8h continuous blocks;
-            # per-professor LEC/LAB overrides dynamically adjust block duration during CP-SAT solving).
+            # Tuple: (course_code, section_name, weekly_count, duration_minutes_override)
+            # Demonstrates:
+            # - 2h course as 1h+1h split (PE 101 BSIT 1A) vs full 2h straight block (PE 101 BSIT 2A)
+            # - 3h courses as 1.5h+1.5h splits (2x90m) vs 3h straight blocks (1x180m)
+            # - 4h–6h and 7h–8h straight blocks (with prof-specific LEC/LAB overrides)
             course_default_minutes = {
                 code: max(60, min(540, round((lec_h + lab_h) * 60)))
                 for code, _t, _d, _p, _u, lec_h, lab_h, _rt in courses_spec
             }
-            offerings_spec = [
+            offerings_spec: list[tuple[str, str, int, int | None]] = [
                 # BSIT 1A
-                ("IT 101", "BSIT 1A"),
-                ("IT 102", "BSIT 1A"),
-                ("GE 104", "BSIT 1A"),
-                ("GE 105", "BSIT 1A"),
-                ("GE 108", "BSIT 1A"),
+                ("IT 101", "BSIT 1A", 1, None),
+                ("IT 102", "BSIT 1A", 1, None),
+                ("GE 104", "BSIT 1A", 2, 90),     # 1.5h + 1.5h split across 2 days
+                ("GE 105", "BSIT 1A", 2, 90),     # 1.5h + 1.5h split across 2 days
+                ("GE 108", "BSIT 1A", 2, 90),     # 1.5h + 1.5h split across 2 days
+                ("PE 101", "BSIT 1A", 2, 60),     # 2h class as 1h + 1h split across 2 days
                 # BSIT 2A
-                ("IT 211", "BSIT 2A"),
-                ("IT 213", "BSIT 2A"),
-                ("CS 221", "BSIT 2A"),
-                ("GE 105", "BSIT 2A"),
-                ("GE 108", "BSIT 2A"),
+                ("IT 211", "BSIT 2A", 1, None),
+                ("IT 213", "BSIT 2A", 1, None),
+                ("CS 221", "BSIT 2A", 1, None),
+                ("GE 105", "BSIT 2A", 2, 90),     # 1.5h + 1.5h split
+                ("GE 108", "BSIT 2A", 1, None),   # 3h straight block
+                ("PE 101", "BSIT 2A", 1, 120),    # 2h class as one full 2h straight block
                 # BSIT 3A
-                ("IT 311", "BSIT 3A"),
-                ("IT 312", "BSIT 3A"),
-                ("IT 325", "BSIT 3A"),
-                ("IT 411", "BSIT 3A"),
-                ("GE 104", "BSIT 3A"),
+                ("IT 311", "BSIT 3A", 1, None),
+                ("IT 312", "BSIT 3A", 1, None),
+                ("IT 325", "BSIT 3A", 1, None),
+                ("IT 411", "BSIT 3A", 1, None),
+                ("GE 104", "BSIT 3A", 2, 90),     # 1.5h + 1.5h split
                 # BSIT 4A
-                ("IT 312", "BSIT 4A"),
-                ("IT 325", "BSIT 4A"),
-                ("IT 411", "BSIT 4A"),
-                ("IT 412", "BSIT 4A"),
-                ("IT 413", "BSIT 4A"),
+                ("IT 312", "BSIT 4A", 1, None),
+                ("IT 325", "BSIT 4A", 1, None),
+                ("IT 411", "BSIT 4A", 1, None),
+                ("IT 412", "BSIT 4A", 1, None),   # 6h–7h straight depending on prof
+                ("IT 413", "BSIT 4A", 1, None),   # 8h straight intensive practicum
                 # BSCS 2A
-                ("CS 211", "BSCS 2A"),
-                ("CS 214", "BSCS 2A"),
-                ("CS 215", "BSCS 2A"),
-                ("CS 221", "BSCS 2A"),
-                ("GE 104", "BSCS 2A"),
+                ("CS 211", "BSCS 2A", 1, None),
+                ("CS 214", "BSCS 2A", 1, None),
+                ("CS 215", "BSCS 2A", 1, None),
+                ("CS 221", "BSCS 2A", 1, None),
+                ("GE 104", "BSCS 2A", 1, None),   # 3h straight block
                 # BSA 2A
-                ("ACC 201", "BSA 2A"),
-                ("ACC 202", "BSA 2A"),
-                ("BA 201", "BSA 2A"),
-                ("GE 105", "BSA 2A"),
-                ("GE 108", "BSA 2A"),
+                ("ACC 201", "BSA 2A", 1, None),
+                ("ACC 202", "BSA 2A", 1, None),
+                ("BA 201", "BSA 2A", 1, None),
+                ("GE 105", "BSA 2A", 1, None),
+                ("GE 108", "BSA 2A", 2, 90),      # 1.5h + 1.5h split
             ]
+            expected_total_sessions = sum(wc for _, _, wc, _ in offerings_spec)
             offering_ids: dict[tuple[str, str], tuple[int, int]] = {}
-            for course_code, section_name in offerings_spec:
-                dur_minutes = course_default_minutes[course_code]
+            for course_code, section_name, weekly_count, dur_override in offerings_spec:
+                dur_minutes = dur_override or max(30, round(course_default_minutes[course_code] / weekly_count))
                 cid = course_ids[course_code]
                 sid = section_ids[section_name]
                 cur.execute(
@@ -840,7 +847,10 @@ def seed_database() -> dict[str, int]:
                 existing_mr = cur.fetchone()
                 if existing_mr:
                     mrid = existing_mr["id"]
-                    cur.execute("UPDATE meeting_requirements SET duration_minutes = %s WHERE id = %s;", (dur_minutes, mrid))
+                    cur.execute(
+                        "UPDATE meeting_requirements SET weekly_count = %s, duration_minutes = %s WHERE id = %s;",
+                        (weekly_count, dur_minutes, mrid),
+                    )
                 else:
                     mrid = s.next_id("meeting_requirements")
                     key_id, blob = s.encrypt_row(
@@ -854,9 +864,9 @@ def seed_database() -> dict[str, int]:
                             id, offering_id, meeting_kind, weekly_count, duration_minutes,
                             modality, encryption_key_id, encrypted_payload
                         )
-                        VALUES (%s, %s, 'Combined', 1, %s, 'Onsite', %s, %s);
+                        VALUES (%s, %s, 'Combined', %s, %s, 'Onsite', %s, %s);
                         """,
-                        (mrid, oid, dur_minutes, key_id, blob),
+                        (mrid, oid, weekly_count, dur_minutes, key_id, blob),
                     )
                 offering_ids[(course_code, section_name)] = (oid, mrid)
             counts["offerings"] = len(offering_ids)
@@ -949,11 +959,11 @@ def seed_database() -> dict[str, int]:
             need_solve = existing_run is None or existing_ver is None or pub_ver is None
             if not need_solve and existing_ver is not None:
                 cur.execute("SELECT COUNT(*) AS cnt FROM schedule_events WHERE version_id = %s;", (existing_ver["id"],))
-                if int(cur.fetchone()["cnt"]) < len(offerings_spec):
+                if int(cur.fetchone()["cnt"]) < expected_total_sessions:
                     need_solve = True
             if not need_solve and pub_ver is not None:
                 cur.execute("SELECT COUNT(*) AS cnt FROM schedule_events WHERE version_id = %s;", (pub_ver["id"],))
-                if int(cur.fetchone()["cnt"]) < len(offerings_spec):
+                if int(cur.fetchone()["cnt"]) < expected_total_sessions:
                     need_solve = True
 
             if need_solve:
@@ -1144,6 +1154,8 @@ def seed_database() -> dict[str, int]:
                                 "end_time": end_t,
                                 "lecture_hours": lec_h,
                                 "lab_hours": lab_h,
+                                "session_index": int(meta.get("session_index", 1)),
+                                "weekly_count": int(meta.get("weekly_count", 1)),
                                 "color": meta.get("color", "blue"),
                             },
                         )

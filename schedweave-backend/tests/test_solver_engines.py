@@ -315,6 +315,88 @@ class TestSolverEngines(unittest.TestCase):
             else:
                 self.assertEqual((lh, labh, dur), (2.0, 4.0, 12))  # 6h straight
 
+    def test_split_sessions_1h_and_1_5h_versus_full_2h_block(self) -> None:
+        rooms = (
+            RoomDTO(1, "Lecture Room", 45, "Academic Building", frozenset(), frozenset(), "ACAD 302"),
+        )
+        faculty = (
+            FacultyDTO(
+                faculty_id=1,
+                department_id=1,
+                employment_status="FullTime",
+                max_units=18.0,
+                deloading_units=0.0,
+                qualified_course_ids=frozenset({301, 302, 303}),
+                hard_unavailable_slots=frozenset(),
+                slot_disutilities={},
+                full_name="Dr. Split Tester",
+                max_consecutive_hours=6,
+            ),
+            FacultyDTO(
+                faculty_id=2,
+                department_id=1,
+                employment_status="FullTime",
+                max_units=18.0,
+                deloading_units=0.0,
+                qualified_course_ids=frozenset({301, 302, 303}),
+                hard_unavailable_slots=frozenset(),
+                slot_disutilities={},
+                full_name="Prof. Second Choice",
+                max_consecutive_hours=6,
+            ),
+        )
+        # Offering 1: 2h course split as 1h + 1h (2 x 2 slots)
+        # Offering 2: 2h course as 1 full 2h block (1 x 4 slots)
+        # Offering 3: 3h course split as 1.5h + 1.5h (2 x 3 slots)
+        meetings = (
+            MeetingRequirementDTO(
+                10, 1, 301, (10,), 2, "Onsite", "Lecture Room", 35,
+                units=1.0, course_code="PE 101", weekly_count=2, session_index=1, same_faculty_required=True,
+            ),
+            MeetingRequirementDTO(
+                10002, 1, 301, (10,), 2, "Onsite", "Lecture Room", 35,
+                units=1.0, course_code="PE 101", weekly_count=2, session_index=2, same_faculty_required=True,
+            ),
+            MeetingRequirementDTO(
+                20, 2, 302, (11,), 4, "Onsite", "Lecture Room", 35,
+                units=2.0, course_code="PE 102", weekly_count=1, session_index=1, same_faculty_required=True,
+            ),
+            MeetingRequirementDTO(
+                30, 3, 303, (10,), 3, "Onsite", "Lecture Room", 35,
+                units=1.5, course_code="GE 108", weekly_count=2, session_index=1, same_faculty_required=True,
+            ),
+            MeetingRequirementDTO(
+                30002, 3, 303, (10,), 3, "Onsite", "Lecture Room", 35,
+                units=1.5, course_code="GE 108", weekly_count=2, session_index=2, same_faculty_required=True,
+            ),
+        )
+        inst = InstanceDTO(
+            term_id=1,
+            timezone="Asia/Manila",
+            input_hash="split-test-hash",
+            policy_hash="policy-hash",
+            slot_granularity_minutes=30,
+            teaching_days=(0, 1, 2, 3, 4),
+            slots_per_day=18,
+            meetings=meetings,
+            faculty=faculty,
+            rooms=rooms,
+            soft_weights={"S02": 75, "S03": 60, "S04": 45, "S05": 30},
+            allowed_start_slots=(0, 2, 4, 6, 10, 12, 14, 16),
+        )
+        outcome = JointCPSATModelBuilder().solve(inst, time_limit_seconds=10.0, seed=42)
+        self.assertIn(outcome.status, (SolverStatus.OPTIMAL, SolverStatus.FEASIBLE))
+        report = self.validator.validate_schedule(inst, outcome.placements)
+        self.assertTrue(report.is_valid, report.violations)
+
+        by_mid = {p.meeting_id: p for p in outcome.placements}
+        # 1h+1h split lands on two distinct days with the same professor
+        self.assertNotEqual(by_mid[10].day_index, by_mid[10002].day_index)
+        self.assertEqual(by_mid[10].faculty_id, by_mid[10002].faculty_id)
+        # 1.5h+1.5h split lands on two distinct days with the same professor
+        self.assertNotEqual(by_mid[30].day_index, by_mid[30002].day_index)
+        self.assertEqual(by_mid[30].faculty_id, by_mid[30002].faculty_id)
+
 
 if __name__ == "__main__":
     unittest.main()

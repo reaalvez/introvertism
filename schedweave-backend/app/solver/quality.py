@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections import defaultdict
 from statistics import mean
 
-from app.solver.dto import InstanceDTO, ObjectiveComponents, PlacementDTO
+from app.solver.dto import InstanceDTO, ObjectiveComponents, PlacementDTO, resolve_meeting_hours_and_slots
 
 
 class ScheduleQualityEvaluator:
@@ -66,7 +66,10 @@ class ScheduleQualityEvaluator:
 
             day = p.day_index
             start = p.start_slot
-            dur = max(1, meeting.duration_slots)
+            fac_for_dur = faculty_by_id.get(p.faculty_id) if p.faculty_id is not None else None
+            _lh, _labh, dur = resolve_meeting_hours_and_slots(
+                meeting, fac_for_dur, instance.slot_granularity_minutes
+            )
             building = ""
 
             if p.room_id is not None and p.room_id in rooms_by_id:

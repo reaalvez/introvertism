@@ -7,6 +7,7 @@ from app.solver.dto import (
     PlacementDTO,
     ValidationReport,
     ValidationViolation,
+    resolve_meeting_hours_and_slots,
 )
 
 
@@ -175,7 +176,10 @@ class IndependentScheduleValidator:
 
             day = placement.day_index
             start = placement.start_slot
-            dur = max(1, meeting.duration_slots)
+            fac_for_dur = faculty_by_id.get(placement.faculty_id) if placement.faculty_id is not None else None
+            _lh, _labh, dur = resolve_meeting_hours_and_slots(
+                meeting, fac_for_dur, instance.slot_granularity_minutes
+            )
 
             # H07: Permitted teaching windows
             if day is None or start is None or day not in valid_days or start not in valid_starts:
@@ -188,13 +192,13 @@ class IndependentScheduleValidator:
                     )
                 )
                 continue
-            if start + dur > instance.slots_per_day + 2:
+            if start + dur > instance.slots_per_day:
                 violations.append(
                     ValidationViolation(
                         rule_key="H07",
                         entity_type="meeting",
                         entity_id=meeting.meeting_id,
-                        message=f"Meeting {meeting.meeting_id} extends past campus operating hours.",
+                        message=f"Meeting {meeting.meeting_id} extends past campus operating hours (end slot {start + dur} > {instance.slots_per_day}).",
                     )
                 )
 
@@ -325,7 +329,7 @@ class IndependentScheduleValidator:
                         )
                 section_intervals[(sec_id, day)].append((start, dur, meeting.meeting_id))
 
-        # H06 load-limit verification across all faculty
+        # H06 load-limit & max-consecutive-hours verification across all faculty
         for fac_id, assigned_u in faculty_units.items():
             fac = faculty_by_id[fac_id]
             cap = max(0.0, fac.max_units - fac.deloading_units)
@@ -336,6 +340,36 @@ class IndependentScheduleValidator:
                         entity_type="faculty",
                         entity_id=fac_id,
                         message=f"Faculty {fac.full_name or fac_id} assigned {assigned_u:.1f} units > max load {cap:.1f}.",
+                    )
+                )
+
+        for (fac_id, day), ivs in faculty_intervals.items():
+            fac = faculty_by_id[fac_id]
+            max_consec_slots = max(2, fac.max_consecutive_hours * 2)
+            if max_consec_slots >= instance.slots_per_day:
+                continue
+            occupied_slots = sorted({s for st, dr, _mid in ivs for s in range(st, st + dr)})
+            run_len = 0
+            prev_s: int | None = None
+            max_run = 0
+            for s_idx in occupied_slots:
+                if prev_s is not None and s_idx == prev_s + 1:
+                    run_len += 1
+                else:
+                    run_len = 1
+                prev_s = s_idx
+                if run_len > max_run:
+                    max_run = run_len
+            if max_run > max_consec_slots:
+                violations.append(
+                    ValidationViolation(
+                        rule_key="H06",
+                        entity_type="faculty",
+                        entity_id=fac_id,
+                        message=(
+                            f"Faculty {fac.full_name or fac_id} exceeds max consecutive hours "
+                            f"({max_run / 2:.1f}h > {fac.max_consecutive_hours}h) on day {day}."
+                        ),
                     )
                 )
 

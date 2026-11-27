@@ -108,9 +108,9 @@ class InfeasibilityDiagnosticEngine:
                 summary="Structural pre-check completed on active term resources.",
             )
 
-        room_day_ivs: dict[tuple[int, int], list[cp_model.IntervalVar]] = defaultdict(list)
-        fac_day_ivs: dict[tuple[int, int], list[cp_model.IntervalVar]] = defaultdict(list)
-        sec_day_ivs: dict[tuple[int, int], list[cp_model.IntervalVar]] = defaultdict(list)
+        room_slot_vars: dict[tuple[int, int, int], list[cp_model.IntVar]] = defaultdict(list)
+        fac_slot_vars: dict[tuple[int, int, int], list[cp_model.IntVar]] = defaultdict(list)
+        sec_slot_vars: dict[tuple[int, int, int], list[cp_model.IntVar]] = defaultdict(list)
         fac_load_terms: dict[int, list[cp_model.LinearExpr]] = defaultdict(list)
 
         for m in instance.meetings:
@@ -126,11 +126,11 @@ class InfeasibilityDiagnosticEngine:
                     tv = model.NewBoolVar(f"dt_m{mid}_d{d}_s{s}")
                     t_vars.append(tv)
                     t_lookup[(d, s)] = tv
-                    if s + dur > instance.slots_per_day + 2:
+                    if s + dur > instance.slots_per_day:
                         model.Add(tv == 0).OnlyEnforceIf(a_h07)
                     for sec_id in m.section_ids:
-                        iv = model.NewOptionalFixedSizeIntervalVar(s, dur, tv, f"ds_m{mid}_{sec_id}_{d}_{s}")
-                        sec_day_ivs[(sec_id, d)].append(iv)
+                        for h in range(s, min(s + dur, instance.slots_per_day + 2)):
+                            sec_slot_vars[(sec_id, d, h)].append(tv)
 
             for r in rooms:
                 rv = model.NewBoolVar(f"dr_m{mid}_r{r.room_id}")
@@ -144,10 +144,9 @@ class InfeasibilityDiagnosticEngine:
                     if any((d, sl) in r.blocked_slots for sl in range(s, s + dur)):
                         model.Add(tv + rv <= 1).OnlyEnforceIf(a_h08)
                     act = model.NewBoolVar(f"dtr_m{mid}_r{r.room_id}_{d}_{s}")
-                    model.AddBoolAnd([tv, rv]).OnlyEnforceIf(act)
-                    model.AddBoolOr([tv.Not(), rv.Not()]).OnlyEnforceIf(act.Not())
-                    iv = model.NewOptionalFixedSizeIntervalVar(s, dur, act, f"drm_m{mid}_{r.room_id}_{d}_{s}")
-                    room_day_ivs[(r.room_id, d)].append(iv)
+                    model.Add(act >= tv + rv - 1)
+                    for h in range(s, min(s + dur, instance.slots_per_day + 2)):
+                        room_slot_vars[(r.room_id, d, h)].append(act)
 
             units_scaled = max(1, int(round(m.units * 10)))
             for f in faculty:
@@ -160,10 +159,9 @@ class InfeasibilityDiagnosticEngine:
                     if any((d, sl) in f.hard_unavailable_slots for sl in range(s, s + dur)):
                         model.Add(tv + fv <= 1).OnlyEnforceIf(a_h08)
                     act = model.NewBoolVar(f"dtf_m{mid}_f{f.faculty_id}_{d}_{s}")
-                    model.AddBoolAnd([tv, fv]).OnlyEnforceIf(act)
-                    model.AddBoolOr([tv.Not(), fv.Not()]).OnlyEnforceIf(act.Not())
-                    iv = model.NewOptionalFixedSizeIntervalVar(s, dur, act, f"dfc_m{mid}_{f.faculty_id}_{d}_{s}")
-                    fac_day_ivs[(f.faculty_id, d)].append(iv)
+                    model.Add(act >= tv + fv - 1)
+                    for h in range(s, min(s + dur, instance.slots_per_day + 2)):
+                        fac_slot_vars[(f.faculty_id, d, h)].append(act)
 
             if m.is_pinned and m.pinned_placement is not None:
                 pd, ps, pr, pf = m.pinned_placement
@@ -176,15 +174,15 @@ class InfeasibilityDiagnosticEngine:
             model.AddExactlyOne(r_vars)
             model.AddExactlyOne(f_vars)
 
-        for ivs in room_day_ivs.values():
-            if len(ivs) > 1:
-                model.AddNoOverlap(ivs)
-        for ivs in fac_day_ivs.values():
-            if len(ivs) > 1:
-                model.AddNoOverlap(ivs)
-        for ivs in sec_day_ivs.values():
-            if len(ivs) > 1:
-                model.AddNoOverlap(ivs)
+        for vars_at_slot in room_slot_vars.values():
+            if len(vars_at_slot) > 1:
+                model.AddAtMostOne(vars_at_slot)
+        for vars_at_slot in fac_slot_vars.values():
+            if len(vars_at_slot) > 1:
+                model.AddAtMostOne(vars_at_slot)
+        for vars_at_slot in sec_slot_vars.values():
+            if len(vars_at_slot) > 1:
+                model.AddAtMostOne(vars_at_slot)
 
         for f in faculty:
             terms = fac_load_terms.get(f.faculty_id, [])
@@ -262,7 +260,7 @@ class InfeasibilityDiagnosticEngine:
                 affected_count=1,
             )
             for v in precheck_violations
-        )
+        ) or self._capacity_pressure_groups(instance)
         return InfeasibilityDiagnosis(
             solver_status=SolverStatus.UNKNOWN,
             is_mathematically_proven=False,

@@ -14,6 +14,7 @@ from app.solver.dto import (
     PlacementDTO,
     SolveOutcome,
     SolverStatus,
+    resolve_meeting_hours_and_slots,
 )
 from app.solver.quality import ScheduleQualityEvaluator
 
@@ -53,12 +54,18 @@ class PhasedCPSATBaseline:
 
         for meeting in instance.meetings:
             mid = meeting.meeting_id
-            dur = max(1, meeting.duration_slots)
+            # Reserve the longest duration among qualified faculty so Phase 2 never overflows Phase 1's room/section window
+            qual_durs = [
+                resolve_meeting_hours_and_slots(meeting, f, instance.slot_granularity_minutes)[2]
+                for f in instance.faculty
+                if meeting.course_id in f.qualified_course_ids
+            ]
+            dur = max(1, max(qual_durs) if qual_durs else meeting.duration_slots)
             cand_slots = [
                 (d, s)
                 for d in instance.teaching_days
                 for s in instance.allowed_start_slots
-                if s + dur <= instance.slots_per_day + 2
+                if s + dur <= instance.slots_per_day
             ]
             elig_rooms: list[int | None] = (
                 [None]
@@ -167,7 +174,6 @@ class PhasedCPSATBaseline:
 
         for meeting in instance.meetings:
             mid = meeting.meeting_id
-            dur = max(1, meeting.duration_slots)
             d, s, _rid = fixed_time_room[mid]
             u_var = m2.NewBoolVar(f"p2u_m{mid}")
             unassigned_vars[mid] = u_var
@@ -177,6 +183,9 @@ class PhasedCPSATBaseline:
             units_scaled = max(1, int(round(meeting.units * 10)))
             for fac in instance.faculty:
                 if meeting.course_id not in fac.qualified_course_ids:
+                    continue
+                _lh, _labh, dur = resolve_meeting_hours_and_slots(meeting, fac, instance.slot_granularity_minutes)
+                if dur > max(2, fac.max_consecutive_hours * 2) or s + dur > instance.slots_per_day:
                     continue
                 if _slot_range_blocked(d, s, dur, fac.hard_unavailable_slots):
                     continue

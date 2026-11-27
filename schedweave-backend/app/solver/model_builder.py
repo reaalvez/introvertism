@@ -24,6 +24,7 @@ from app.solver.dto import (
     PlacementDTO,
     SolveOutcome,
     SolverStatus,
+    resolve_meeting_hours_and_slots,
 )
 from app.solver.quality import ScheduleQualityEvaluator
 
@@ -123,7 +124,6 @@ class JointCPSATModelBuilder:
 
         for meeting in instance.meetings:
             mid = meeting.meeting_id
-            dur = max(1, meeting.duration_slots)
             can_skip = allow_partial or not meeting.is_mandatory
 
             # Determine pinned / frozen placement if applicable
@@ -135,26 +135,48 @@ class JointCPSATModelBuilder:
                 if not bp.is_unassigned and bp.day_index is not None and bp.start_slot is not None:
                     forced_placement = (bp.day_index, bp.start_slot, bp.room_id, bp.faculty_id)
 
-            # Eligible time slots (H07)
-            if forced_placement is not None:
-                cand_slots = [(forced_placement[0], forced_placement[1])]
-            else:
-                cand_slots = [
-                    (d, s)
-                    for d in instance.teaching_days
-                    for s in instance.allowed_start_slots
-                    if s + dur <= instance.slots_per_day + 2
-                ]
-
             # Eligible rooms (H05)
             elig_rooms = self._eligible_rooms(instance, meeting)
             if forced_placement is not None and forced_placement[2] is not None:
                 elig_rooms = [forced_placement[2]] if forced_placement[2] in elig_rooms else []
 
-            # Eligible faculty (H06)
-            elig_faculty = self._eligible_faculty(instance, meeting)
+            # Eligible faculty (H06) + per-faculty effective duration (supports prof LEC/LAB overrides & 1-9h straight blocks)
+            raw_elig_faculty = self._eligible_faculty(instance, meeting)
             if forced_placement is not None and forced_placement[3] is not None:
-                elig_faculty = [forced_placement[3]] if forced_placement[3] in elig_faculty else []
+                raw_elig_faculty = [forced_placement[3]] if forced_placement[3] in raw_elig_faculty else []
+
+            elig_faculty: list[int] = []
+            fac_dur: dict[int, int] = {}
+            for fid in raw_elig_faculty:
+                fac = faculty_by_id[fid]
+                _lh, _labh, d_slots = resolve_meeting_hours_and_slots(
+                    meeting, fac, instance.slot_granularity_minutes
+                )
+                max_consec_slots = max(2, fac.max_consecutive_hours * 2)
+                if d_slots > max_consec_slots:
+                    continue
+                if forced_placement is not None:
+                    if forced_placement[1] + d_slots > instance.slots_per_day:
+                        continue
+                else:
+                    if not any(s + d_slots <= instance.slots_per_day for s in instance.allowed_start_slots):
+                        continue
+                elig_faculty.append(fid)
+                fac_dur[fid] = d_slots
+
+            # Eligible time slots (H07) — bounded by shortest eligible faculty duration
+            if forced_placement is not None:
+                cand_slots = [(forced_placement[0], forced_placement[1])]
+            elif elig_faculty:
+                min_dur = min(fac_dur.values())
+                cand_slots = [
+                    (d, s)
+                    for d in instance.teaching_days
+                    for s in instance.allowed_start_slots
+                    if s + min_dur <= instance.slots_per_day
+                ]
+            else:
+                cand_slots = []
 
             # Check if statically impossible
             if not cand_slots or not elig_rooms or not elig_faculty:
@@ -179,7 +201,10 @@ class JointCPSATModelBuilder:
                 unassigned_vars[mid] = u_var
                 objective_terms.append(1_000_000 * u_var)
 
-            # Create time slot BoolVars & section NoOverlap cliques (H04)
+            distinct_durs = sorted(set(fac_dur.values()))
+            uniform_dur = distinct_durs[0] if len(distinct_durs) == 1 else None
+
+            # Create time slot BoolVars & section NoOverlap cliques (H04 when duration is uniform across faculty)
             m_time_vars: list[cp_model.IntVar] = []
             hint_p = hints_by_mid.get(mid)
             for d, s in cand_slots:
@@ -188,11 +213,55 @@ class JointCPSATModelBuilder:
                 m_time_vars.append(tv)
                 if hint_p and not hint_p.is_unassigned and hint_p.day_index == d and hint_p.start_slot == s:
                     model.AddHint(tv, 1)
-                for sec_id in meeting.section_ids:
-                    for h in range(s, s + dur):
-                        sec_slot_vars[(sec_id, d, h)].append(tv)
+                if uniform_dur is not None:
+                    for sec_id in meeting.section_ids:
+                        for h in range(s, s + uniform_dur):
+                            sec_slot_vars[(sec_id, d, h)].append(tv)
 
-            # Create room BoolVars (H05) & room-slot occupancy cliques (H02)
+            # Create faculty BoolVars (H06) & faculty-slot (+ variable-duration section) occupancy cliques (H03, H04)
+            m_fac_vars: list[cp_model.IntVar] = []
+            single_fac = len(elig_faculty) == 1
+            units_scaled = max(1, int(round(meeting.units * 10)))
+            for fid in elig_faculty:
+                fv = model.NewBoolVar(f"f_m{mid}_f{fid}")
+                fac_vars[(mid, fid)] = fv
+                m_fac_vars.append(fv)
+                fac_load_terms[fid].append(units_scaled * fv)
+                if hint_p and not hint_p.is_unassigned and hint_p.faculty_id == fid:
+                    model.AddHint(fv, 1)
+                fac = faculty_by_id[fid]
+                d_f = fac_dur[fid]
+                for d, s in cand_slots:
+                    tv = time_vars[(mid, d, s)]
+                    if s + d_f > instance.slots_per_day or _slot_range_blocked(d, s, d_f, fac.hard_unavailable_slots):
+                        # Runs past operating hours or overlaps hard faculty unavailability (H03 / H07)
+                        model.Add(tv + fv <= 1)
+                    else:
+                        if single_fac and u_var is None:
+                            active_fd = tv
+                        else:
+                            active_fd = model.NewBoolVar(f"tf_m{mid}_f{fid}_d{d}_s{s}")
+                            # Sufficient lower-bound linearization: non-negative cost + AtMostOne cap
+                            model.Add(active_fd >= tv + fv - 1)
+                        for h in range(s, s + d_f):
+                            fac_slot_vars[(fid, d, h)].append(active_fd)
+                            if uniform_dur is None:
+                                for sec_id in meeting.section_ids:
+                                    sec_slot_vars[(sec_id, d, h)].append(active_fd)
+                        disutil = fac.slot_disutilities.get((d, s), 4)
+                        if disutil > 0:
+                            objective_terms.append(disutil * w_pref * active_fd)
+
+            # Duration indicator variables when qualified professors have different LEC/LAB totals for this subject
+            dur_bools: dict[int, cp_model.IntVar] = {}
+            if uniform_dur is None:
+                for d_val in distinct_durs:
+                    dv = model.NewBoolVar(f"dur_m{mid}_{d_val}")
+                    matching_fvs = [fac_vars[(mid, fid)] for fid in elig_faculty if fac_dur[fid] == d_val]
+                    model.Add(dv == sum(matching_fvs))
+                    dur_bools[d_val] = dv
+
+            # Create room BoolVars (H05) & room-slot occupancy cliques (H02, H08)
             m_room_vars: list[cp_model.IntVar] = []
             single_room = len(elig_rooms) == 1
             for rid in elig_rooms:
@@ -206,50 +275,32 @@ class JointCPSATModelBuilder:
                     excess = max(0, room.capacity - meeting.expected_size)
                     if excess > 0:
                         objective_terms.append(excess * w_room * rv)
-                    for d, s in cand_slots:
-                        tv = time_vars[(mid, d, s)]
-                        if _slot_range_blocked(d, s, dur, room.blocked_slots):
-                            # Cannot pick both this room and this blocked slot (H08)
-                            model.Add(tv + rv <= 1)
-                        elif single_room and u_var is None:
-                            for h in range(s, s + dur):
-                                room_slot_vars[(rid, d, h)].append(tv)
-                        else:
-                            active_rd = model.NewBoolVar(f"tr_m{mid}_r{rid}_d{d}_s{s}")
-                            # Sufficient lower-bound linearization for AtMostOne upper-bounded occupancy
-                            model.Add(active_rd >= tv + rv - 1)
-                            for h in range(s, s + dur):
-                                room_slot_vars[(rid, d, h)].append(active_rd)
-
-            # Create faculty BoolVars (H06) & faculty-slot occupancy cliques (H03)
-            m_fac_vars: list[cp_model.IntVar] = []
-            single_fac = len(elig_faculty) == 1
-            units_scaled = max(1, int(round(meeting.units * 10)))
-            for fid in elig_faculty:
-                fv = model.NewBoolVar(f"f_m{mid}_f{fid}")
-                fac_vars[(mid, fid)] = fv
-                m_fac_vars.append(fv)
-                fac_load_terms[fid].append(units_scaled * fv)
-                if hint_p and not hint_p.is_unassigned and hint_p.faculty_id == fid:
-                    model.AddHint(fv, 1)
-                fac = faculty_by_id[fid]
-                for d, s in cand_slots:
-                    tv = time_vars[(mid, d, s)]
-                    if _slot_range_blocked(d, s, dur, fac.hard_unavailable_slots):
-                        # Hard faculty unavailability (H03)
-                        model.Add(tv + fv <= 1)
+                    if uniform_dur is not None:
+                        for d, s in cand_slots:
+                            tv = time_vars[(mid, d, s)]
+                            if _slot_range_blocked(d, s, uniform_dur, room.blocked_slots):
+                                model.Add(tv + rv <= 1)
+                            elif single_room and u_var is None:
+                                for h in range(s, s + uniform_dur):
+                                    room_slot_vars[(rid, d, h)].append(tv)
+                            else:
+                                active_rd = model.NewBoolVar(f"tr_m{mid}_r{rid}_d{d}_s{s}")
+                                model.Add(active_rd >= tv + rv - 1)
+                                for h in range(s, s + uniform_dur):
+                                    room_slot_vars[(rid, d, h)].append(active_rd)
                     else:
-                        if single_fac and u_var is None:
-                            active_fd = tv
-                        else:
-                            active_fd = model.NewBoolVar(f"tf_m{mid}_f{fid}_d{d}_s{s}")
-                            # Sufficient lower-bound linearization: non-negative cost + AtMostOne cap
-                            model.Add(active_fd >= tv + fv - 1)
-                        for h in range(s, s + dur):
-                            fac_slot_vars[(fid, d, h)].append(active_fd)
-                        disutil = fac.slot_disutilities.get((d, s), 4)
-                        if disutil > 0:
-                            objective_terms.append(disutil * w_pref * active_fd)
+                        for d_val, dv in dur_bools.items():
+                            for d, s in cand_slots:
+                                if s + d_val > instance.slots_per_day:
+                                    continue
+                                tv = time_vars[(mid, d, s)]
+                                if _slot_range_blocked(d, s, d_val, room.blocked_slots):
+                                    model.Add(tv + rv + dv <= 2)
+                                else:
+                                    active_rd_d = model.NewBoolVar(f"trd_m{mid}_r{rid}_d{d}_s{s}_l{d_val}")
+                                    model.Add(active_rd_d >= tv + rv + dv - 2)
+                                    for h in range(s, s + d_val):
+                                        room_slot_vars[(rid, d, h)].append(active_rd_d)
 
             # H01: Exactly one time, one room, one faculty (or unassigned if allowed)
             if u_var is not None:
@@ -292,6 +343,19 @@ class JointCPSATModelBuilder:
         for vars_at_slot in sec_slot_vars.values():
             if len(vars_at_slot) > 1:
                 model.AddAtMostOne(vars_at_slot)
+
+        # H06: Faculty maximum consecutive teaching hours (rolling window — allows up to 9h straight if configured)
+        for fac in instance.faculty:
+            max_consec_slots = max(2, fac.max_consecutive_hours * 2)
+            if max_consec_slots >= instance.slots_per_day:
+                continue
+            fid = fac.faculty_id
+            for d in instance.teaching_days:
+                for start_h in range(0, instance.slots_per_day - max_consec_slots):
+                    window_slots = range(start_h, start_h + max_consec_slots + 1)
+                    if all(fac_slot_vars.get((fid, d, h)) for h in window_slots):
+                        window_vars = [v for h in window_slots for v in fac_slot_vars[(fid, d, h)]]
+                        model.Add(sum(window_vars) <= max_consec_slots)
 
         # H06: Faculty maximum unit loads & S03 minimax fairness spread
         load_pct_vars: list[cp_model.IntVar] = []

@@ -54,7 +54,7 @@ class PlainGeneticAlgorithmBaseline:
                 (d, s)
                 for d in instance.teaching_days
                 for s in instance.allowed_start_slots
-                if s + dur <= instance.slots_per_day + 2
+                if s + dur <= instance.slots_per_day
             ]
             rooms: list[int | None] = (
                 [None]

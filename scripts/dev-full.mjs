@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 const rootDir = process.cwd();
+const frontendDir = path.join(rootDir, "schedweave-frontend");
 const isWin = process.platform === "win32";
 
 const venvPython = path.join(
@@ -12,6 +13,12 @@ const venvPython = path.join(
   isWin ? "python.exe" : "python",
 );
 const pythonCmd = fs.existsSync(venvPython) ? venvPython : isWin ? "python" : "python3";
+
+const viteBin = path.join(frontendDir, "node_modules", "vite", "bin", "vite.js");
+if (!fs.existsSync(viteBin)) {
+  console.error("Vite CLI not found. Run `npm --prefix schedweave-frontend install` first.");
+  process.exit(1);
+}
 
 const backend = spawn(
   pythonCmd,
@@ -30,28 +37,28 @@ const backend = spawn(
   { stdio: "inherit", cwd: rootDir },
 );
 
-const frontend = spawn(
-  isWin ? "npm.cmd" : "npm",
-  ["--prefix", "schedweave-frontend", "run", "dev"],
-  { stdio: "inherit", cwd: rootDir },
-);
+// Spawn Node directly on Vite's JS entrypoint to avoid Windows `.cmd` EINVAL errors.
+const frontend = spawn(process.execPath, [viteBin], {
+  stdio: "inherit",
+  cwd: frontendDir,
+});
 
-function shutdown(signal) {
-  backend.kill(signal);
-  frontend.kill(signal);
+let shuttingDown = false;
+function shutdown(code = 0) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  if (!backend.killed) backend.kill();
+  if (!frontend.killed) frontend.kill();
+  process.exit(code);
 }
 
-process.on("SIGINT", () => shutdown("SIGINT"));
-process.on("SIGTERM", () => shutdown("SIGTERM"));
+process.on("SIGINT", () => shutdown(0));
+process.on("SIGTERM", () => shutdown(0));
 
 backend.on("exit", (code) => {
-  if (code && code !== 0) {
-    frontend.kill();
-    process.exit(code);
-  }
+  if (!shuttingDown) shutdown(code ?? 0);
 });
 
 frontend.on("exit", (code) => {
-  backend.kill();
-  process.exit(code ?? 0);
+  if (!shuttingDown) shutdown(code ?? 0);
 });

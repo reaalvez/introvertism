@@ -1,10 +1,11 @@
 from fastapi import APIRouter
 
 from app.api.deps import AdminOrCoordinatorDep, CipherDep, CurrentPrincipalDep, DbDep
-from app.core.exceptions import ConflictError
+from app.core.exceptions import ConflictError, NotFoundError
 from app.schemas.academic import (
     CourseCreate,
     CourseRead,
+    CourseUpdate,
     DepartmentRead,
     MeetingRequirementCreate,
     OfferingCreate,
@@ -256,6 +257,93 @@ def create_course(
         id=cid,
         **payload.model_dump(),
         program_code=prog_code,
+    )
+
+
+@router.patch("/courses/{course_id}", response_model=CourseRead, summary="Update course default LEC/LAB hours and room requirement")
+def update_course(
+    course_id: int,
+    payload: CourseUpdate,
+    principal: AdminOrCoordinatorDep,
+    conn: DbDep,
+    cipher: CipherDep,
+) -> CourseRead:
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT id, department_id, program_id, encrypted_payload FROM courses WHERE id = %s;",
+            (course_id,),
+        )
+        row = cur.fetchone()
+        if row is None:
+            raise NotFoundError(f"Course {course_id} not found.")
+        data = decrypt_row(cipher, "courses", course_id, row["encrypted_payload"])
+        if payload.title is not None:
+            data["title"] = payload.title
+        if payload.units is not None:
+            data["units"] = payload.units
+        if payload.lecture_hours is not None:
+            data["lecture_hours"] = payload.lecture_hours
+        if payload.lab_hours is not None:
+            data["lab_hours"] = payload.lab_hours
+        if payload.required_room_type is not None:
+            data["required_room_type"] = payload.required_room_type
+
+        key_id, blob = encrypt_row(cipher, "courses", course_id, data)
+        cur.execute(
+            "UPDATE courses SET encryption_key_id = %s, encrypted_payload = %s, updated_at = NOW() WHERE id = %s;",
+            (key_id, blob, course_id),
+        )
+
+        # Keep active-term Combined meeting requirements in sync with updated course LEC+LAB hours
+        total_hours = float(data.get("lecture_hours", 0.0)) + float(data.get("lab_hours", 0.0))
+        if total_hours > 0 and (payload.lecture_hours is not None or payload.lab_hours is not None):
+            dur_minutes = max(30, min(540, round(total_hours * 60)))
+            cur.execute(
+                """
+                UPDATE meeting_requirements mr
+                SET duration_minutes = %s
+                FROM offerings o
+                WHERE mr.offering_id = o.id AND o.course_id = %s AND mr.meeting_kind = 'Combined';
+                """,
+                (dur_minutes, course_id),
+            )
+
+        prog_code = "All Programs"
+        if row.get("program_id") is not None:
+            cur.execute("SELECT encrypted_payload FROM programs WHERE id = %s;", (row["program_id"],))
+            pr = cur.fetchone()
+            if pr:
+                prog_code = str(decrypt_row(cipher, "programs", int(row["program_id"]), pr["encrypted_payload"])["code"])
+        dept_code = ""
+        if row.get("department_id") is not None:
+            cur.execute("SELECT encrypted_payload FROM departments WHERE id = %s;", (row["department_id"],))
+            dr = cur.fetchone()
+            if dr:
+                dept_code = str(decrypt_row(cipher, "departments", int(row["department_id"]), dr["encrypted_payload"])["code"])
+
+        record_audit_event(
+            cur,
+            cipher,
+            principal,
+            term_id=get_active_term_id(cur),
+            action="UPDATE_COURSE",
+            resource_type="course",
+            resource_id=course_id,
+            category="Catalog",
+            description=f"Updated {data.get('code')} contact hours ({data.get('lecture_hours')}L / {data.get('lab_hours')}Lab)",
+        )
+    return CourseRead(
+        id=course_id,
+        department_id=row.get("department_id"),
+        program_id=row.get("program_id"),
+        code=str(data["code"]),
+        title=str(data["title"]),
+        units=float(data.get("units", 3.0)),
+        lecture_hours=float(data.get("lecture_hours", 3.0)),
+        lab_hours=float(data.get("lab_hours", 0.0)),
+        required_room_type=str(data.get("required_room_type", "Lecture Room")),
+        program_code=prog_code,
+        department_code=dept_code,
     )
 
 

@@ -36,7 +36,7 @@ from app.solver.alns import ALNSConfig, AdaptiveALNSImprover
 from app.solver.baselines.phased_cpsat import PhasedCPSATBaseline
 from app.solver.baselines.plain_ga import PlainGeneticAlgorithmBaseline
 from app.solver.db_loader import load_term_instance, load_version_placements
-from app.solver.dto import InstanceDTO, PlacementDTO, SolveOutcome, SolverStatus
+from app.solver.dto import InstanceDTO, PlacementDTO, SolveOutcome, SolverStatus, resolve_meeting_hours_and_slots
 from app.solver.model_builder import JointCPSATModelBuilder
 from app.solver.validator import IndependentScheduleValidator
 
@@ -405,11 +405,22 @@ def _execute_solver_run(
                         v_blob,
                     ),
                 )
+                meetings_by_id = {m.meeting_id: m for m in bundle.instance.meetings}
+                faculty_by_id = {f.faculty_id: f for f in bundle.instance.faculty}
                 for p in outcome.placements:
                     meta = bundle.meeting_meta.get(p.meeting_id, {})
                     room_info = bundle.room_meta.get(p.room_id, {}) if p.room_id is not None else {}
                     fac_info = bundle.faculty_meta.get(p.faculty_id, {}) if p.faculty_id is not None else {}
-                    dur_slots = int(meta.get("duration_slots", 3))
+                    m_dto = meetings_by_id.get(p.meeting_id)
+                    f_dto = faculty_by_id.get(p.faculty_id) if p.faculty_id is not None else None
+                    if m_dto is not None:
+                        lec_h, lab_h, dur_slots = resolve_meeting_hours_and_slots(
+                            m_dto, f_dto, bundle.instance.slot_granularity_minutes
+                        )
+                    else:
+                        lec_h = float(meta.get("default_lecture_hours", 0.0))
+                        lab_h = float(meta.get("default_lab_hours", 0.0))
+                        dur_slots = int(meta.get("duration_slots", 3))
                     start_t = time_from_slot(p.start_slot) if p.start_slot is not None else None
                     end_t = end_time_from_start(start_t, dur_slots) if start_t else None
 
@@ -426,6 +437,8 @@ def _execute_solver_run(
                             "room_code": room_info.get("code", "TBA"),
                             "start_time": start_t,
                             "end_time": end_t,
+                            "lecture_hours": lec_h,
+                            "lab_hours": lab_h,
                             "color": meta.get("color", "blue"),
                         },
                     )

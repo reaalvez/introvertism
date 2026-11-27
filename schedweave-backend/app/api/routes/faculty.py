@@ -6,7 +6,12 @@ from pydantic import BaseModel
 from app.api.deps import AdminOrCoordinatorDep, CipherDep, CurrentPrincipalDep, DbDep
 from app.core.exceptions import NotFoundError
 from app.schemas.common import MessageResponse
-from app.schemas.resources import FacultyCreate, FacultyPreferenceUpdate, FacultyRead
+from app.schemas.resources import (
+    FacultyCourseHoursUpdate,
+    FacultyCreate,
+    FacultyPreferenceUpdate,
+    FacultyRead,
+)
 from app.services.db_helpers import (
     DAY_NAMES,
     decrypt_row,
@@ -109,6 +114,20 @@ def list_faculty(
         ]
         avail_pct = max(50, min(100, round(((35 - len(unavailable_keys)) / 35.0) * 100)))
 
+        raw_overrides = data.get("course_hour_overrides") or {}
+        clean_overrides: dict[int, dict[str, float]] = {}
+        if isinstance(raw_overrides, dict):
+            for k_cid, pair in raw_overrides.items():
+                try:
+                    cid_int = int(k_cid)
+                    if isinstance(pair, dict):
+                        clean_overrides[cid_int] = {
+                            "lecture_hours": float(pair.get("lecture_hours", 0.0)),
+                            "lab_hours": float(pair.get("lab_hours", 0.0)),
+                        }
+                except (TypeError, ValueError):
+                    continue
+
         results.append(
             FacultyRead(
                 id=fid,
@@ -121,11 +140,12 @@ def list_faculty(
                 max_units=float(data.get("max_units", 18.0)),
                 deloading_units=float(data.get("deloading_units", 0.0)),
                 specialization=data.get("specialization"),
-                max_consecutive_hours=int(data.get("max_consecutive_hours", 4)),
+                max_consecutive_hours=int(data.get("max_consecutive_hours", 6)),
                 assigned_units=round(assigned_units_map.get(fid, 0.0), 1),
                 availability_percent=avail_pct,
                 qualified_course_ids=qual_ids,
                 qualified_course_codes=qual_codes,
+                course_hour_overrides=clean_overrides,
                 available_slot_keys=available_keys,
                 unavailable_slot_keys=unavailable_keys,
             )
@@ -238,6 +258,64 @@ def update_qualifications(
             description=f"Updated qualified courses for {fac_data.get('full_name', faculty_id)} ({len(set(course_ids))} courses)",
         )
     return MessageResponse(message="Faculty qualifications updated.", scaffold=False)
+
+
+@router.put(
+    "/{faculty_id}/course-hours",
+    response_model=MessageResponse,
+    summary="Update professor-specific LEC/LAB hours per subject and max consecutive hours",
+)
+def update_faculty_course_hours(
+    faculty_id: int,
+    payload: FacultyCourseHoursUpdate,
+    principal: AdminOrCoordinatorDep,
+    conn: DbDep,
+    cipher: CipherDep,
+) -> MessageResponse:
+    with conn.cursor() as cur:
+        cur.execute("SELECT id, encrypted_payload FROM faculty WHERE id = %s;", (faculty_id,))
+        fac = cur.fetchone()
+        if fac is None:
+            raise NotFoundError(f"Faculty member {faculty_id} not found.")
+        fac_data = decrypt_row(cipher, "faculty", faculty_id, fac["encrypted_payload"])
+
+        if payload.max_consecutive_hours is not None:
+            fac_data["max_consecutive_hours"] = int(payload.max_consecutive_hours)
+
+        overrides_dict: dict[str, dict[str, float]] = {}
+        for item in payload.overrides:
+            if item.lecture_hours + item.lab_hours <= 0:
+                continue
+            overrides_dict[str(item.course_id)] = {
+                "lecture_hours": round(float(item.lecture_hours), 2),
+                "lab_hours": round(float(item.lab_hours), 2),
+            }
+        fac_data["course_hour_overrides"] = overrides_dict
+
+        key_id, blob = encrypt_row(cipher, "faculty", faculty_id, fac_data)
+        cur.execute(
+            """
+            UPDATE faculty
+            SET encryption_key_id = %s, encrypted_payload = %s, updated_at = NOW()
+            WHERE id = %s;
+            """,
+            (key_id, blob, faculty_id),
+        )
+        record_audit_event(
+            cur,
+            cipher,
+            principal,
+            term_id=get_active_term_id(cur),
+            action="UPDATE_COURSE_HOURS",
+            resource_type="faculty",
+            resource_id=faculty_id,
+            category="Faculty",
+            description=(
+                f"Updated LEC/LAB hour overrides ({len(overrides_dict)} subjects) and "
+                f"max {fac_data.get('max_consecutive_hours', 6)}h straight limit for {fac_data.get('full_name', faculty_id)}"
+            ),
+        )
+    return MessageResponse(message="Professor subject LEC/LAB hours and straight-hour limit saved.", scaffold=False)
 
 
 @router.put("/{faculty_id}/preferences", response_model=MessageResponse, summary="Update faculty hard unavailability and ranked preferences")

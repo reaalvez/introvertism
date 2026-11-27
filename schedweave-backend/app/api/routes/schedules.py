@@ -19,7 +19,7 @@ from app.services.db_helpers import (
     time_from_slot,
 )
 from app.solver.db_loader import load_term_instance, load_version_placements
-from app.solver.dto import PlacementDTO
+from app.solver.dto import PlacementDTO, resolve_meeting_hours_and_slots
 from app.solver.validator import IndependentScheduleValidator
 
 router = APIRouter(prefix="/schedules", tags=["Timetable Workspace & Publication"])
@@ -30,7 +30,7 @@ def _fetch_events_for_version(version_id: int, conn: DbDep, cipher: CipherDep) -
         cur.execute(
             """
             SELECT id, version_id, offering_id, faculty_id, room_id,
-                   day_index, is_pinned, is_unassigned, encrypted_payload
+                   day_index, duration_slots, is_pinned, is_unassigned, encrypted_payload
             FROM schedule_events
             WHERE version_id = %s
             ORDER BY day_index ASC, start_slot ASC, id ASC;
@@ -58,6 +58,9 @@ def _fetch_events_for_version(version_id: int, conn: DbDep, cipher: CipherDep) -
                 day_index=row.get("day_index"),
                 start_time=data.get("start_time"),
                 end_time=data.get("end_time"),
+                duration_slots=int(row.get("duration_slots") or 3),
+                lecture_hours=float(data["lecture_hours"]) if data.get("lecture_hours") is not None else None,
+                lab_hours=float(data["lab_hours"]) if data.get("lab_hours") is not None else None,
                 is_pinned=bool(row["is_pinned"]),
                 is_unassigned=bool(row["is_unassigned"]),
                 color=data.get("color", "blue"),
@@ -250,7 +253,20 @@ def apply_schedule_override(
 
         new_room_id = payload.room_id if payload.room_id is not None else ev_row["room_id"]
         new_faculty_id = payload.faculty_id if payload.faculty_id is not None else ev_row["faculty_id"]
-        dur = int(ev_row["duration_slots"] or 3)
+
+        term_id = int(ver["term_id"])
+        bundle = load_term_instance(cur, cipher, term_id)
+        target_mid = int(ev_row["meeting_requirement_id"] or ev_row["offering_id"] or ev_row["id"])
+        m_dto = next((m for m in bundle.instance.meetings if m.meeting_id == target_mid), None)
+        f_dto = next((f for f in bundle.instance.faculty if f.faculty_id == new_faculty_id), None)
+        if m_dto is not None:
+            new_lec_h, new_lab_h, dur = resolve_meeting_hours_and_slots(
+                m_dto, f_dto, bundle.instance.slot_granularity_minutes
+            )
+        else:
+            dur = int(ev_row["duration_slots"] or 3)
+            new_lec_h = ev_data.get("lecture_hours")
+            new_lab_h = ev_data.get("lab_hours")
 
         # Interval-aware hard conflict validation (H02 room, H03 faculty, H04 section)
         cur.execute(
@@ -276,11 +292,8 @@ def apply_schedule_override(
                 raise ConflictError(f"Hard conflict (H04): section {ev_data.get('section')} already has {peer_data.get('course_code')} at that slot.")
 
         # Independent H01-H10 validation (H05 room suitability/capacity, H06 qualification/load, H07 window, H08 closures)
-        term_id = int(ver["term_id"])
-        bundle = load_term_instance(cur, cipher, term_id)
         validator = IndependentScheduleValidator()
         current_placements = load_version_placements(cur, version_id)
-        target_mid = int(ev_row["meeting_requirement_id"] or ev_row["offering_id"] or ev_row["id"])
         candidate_placements = tuple(
             PlacementDTO(
                 meeting_id=p.meeting_id,
@@ -321,6 +334,10 @@ def apply_schedule_override(
         start_time = time_from_slot(payload.start_slot)
         ev_data["start_time"] = start_time
         ev_data["end_time"] = end_time_from_start(start_time, dur)
+        if new_lec_h is not None:
+            ev_data["lecture_hours"] = new_lec_h
+        if new_lab_h is not None:
+            ev_data["lab_hours"] = new_lab_h
         ev_data["override_reason"] = payload.reason
 
         e_key, e_blob = encrypt_row(cipher, "schedule_events", payload.event_id, ev_data)
@@ -329,6 +346,7 @@ def apply_schedule_override(
             UPDATE schedule_events
             SET day_index = %s,
                 start_slot = %s,
+                duration_slots = %s,
                 room_id = %s,
                 faculty_id = %s,
                 is_pinned = %s,
@@ -340,6 +358,7 @@ def apply_schedule_override(
             (
                 payload.day_index,
                 payload.start_slot,
+                dur,
                 new_room_id,
                 new_faculty_id,
                 payload.pin_event,

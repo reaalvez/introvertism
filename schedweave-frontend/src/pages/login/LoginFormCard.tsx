@@ -2,12 +2,9 @@ import { useEffect, useState, type FormEvent } from "react";
 import { ArrowRight, Lock, ShieldCheck } from "lucide-react";
 import { fetchDatabaseHealth, fetchHealth } from "@/api/health";
 import { Button } from "@/components/ui/Button";
-import { Select } from "@/components/ui/Select";
-import { ROLE_DEFAULT_EMAILS, ROLES } from "@/config/roles";
 import { ApiError } from "@/lib/apiClient";
 import type { LoginCredentials } from "@/types/auth";
 import type { PageId } from "@/types/navigation";
-import type { Role } from "@/types/role";
 
 type LoginFormCardProps = {
   onLogin: (credentials: LoginCredentials) => Promise<void>;
@@ -18,9 +15,8 @@ export function LoginFormCard({
   onLogin,
   redirectedFrom,
 }: LoginFormCardProps) {
-  const [role, setRole] = useState<Role>("Administrator");
-  const [email, setEmail] = useState(ROLE_DEFAULT_EMAILS.Administrator);
-  const [password, setPassword] = useState("SchedWeave!2026");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [backendStatus, setBackendStatus] = useState<string | null>(null);
@@ -45,13 +41,6 @@ export function LoginFormCard({
     };
   }, []);
 
-  const handleRoleChange = (nextValue: string) => {
-    const nextRole = nextValue as Role;
-    setRole(nextRole);
-    setEmail(ROLE_DEFAULT_EMAILS[nextRole]);
-    setError(null);
-  };
-
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
 
@@ -69,7 +58,7 @@ export function LoginFormCard({
     setError(null);
     setSubmitting(true);
     try {
-      await onLogin({ email: trimmedEmail, password, role });
+      await onLogin({ email: trimmedEmail, password });
     } catch (err) {
       if (err instanceof ApiError) {
         setError(err.message);
@@ -86,7 +75,7 @@ export function LoginFormCard({
       <form className="login-card" onSubmit={handleSubmit} noValidate>
         <img src="/assets/prmsu-seal.png" alt="PRMSU seal" />
         <h2>Welcome to SchedWeave</h2>
-        <p>Sign in to your role-based workspace</p>
+        <p>Sign in with your institutional account</p>
         {redirectedFrom && (
           <div className="login-notice" role="status">
             <Lock size={14} />
@@ -103,6 +92,7 @@ export function LoginFormCard({
           <input
             type="email"
             autoComplete="username"
+            placeholder="name@prmsu.edu.ph"
             value={email}
             onChange={(event) => {
               setEmail(event.target.value);
@@ -116,6 +106,7 @@ export function LoginFormCard({
           <input
             type="password"
             autoComplete="current-password"
+            placeholder="Enter your password"
             value={password}
             onChange={(event) => {
               setPassword(event.target.value);
@@ -124,17 +115,6 @@ export function LoginFormCard({
             required
           />
         </label>
-        <Select
-          label="Quick-fill seeded account"
-          value={role}
-          onChange={handleRoleChange}
-        >
-          {ROLES.map((item) => (
-            <option key={item} value={item}>
-              {item}
-            </option>
-          ))}
-        </Select>
         <Button type="submit" disabled={submitting}>
           {submitting ? "Signing in…" : "Sign in to workspace"}{" "}
           <ArrowRight size={16} />
@@ -146,7 +126,7 @@ export function LoginFormCard({
               {backendStatus}
             </span>
           ) : (
-            "Role-based access controls are enforced per authenticated session."
+            "Your role and permissions are verified automatically on sign in."
           )}
         </small>
       </form>

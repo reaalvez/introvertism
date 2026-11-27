@@ -86,6 +86,14 @@ export async function apiRequest<T>(
   }
 
   if (!response.ok) {
+    if (response.status === 502 || response.status === 503 || response.status === 504) {
+      throw new ApiError(
+        "Backend API is unreachable (502 Bad Gateway). Start FastAPI on port 8000 (`npm run dev:backend`).",
+        response.status,
+        "BAD_GATEWAY",
+      );
+    }
+
     const errObj =
       parsed && typeof parsed === "object" && "error" in parsed
         ? (parsed as { error?: { code?: string; message?: string } }).error

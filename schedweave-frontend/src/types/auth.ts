@@ -11,5 +11,4 @@ export type AuthUser = {
 export type LoginCredentials = {
   email: string;
   password: string;
-  role?: Role;
 };

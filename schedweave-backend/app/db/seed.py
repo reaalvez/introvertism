@@ -347,6 +347,8 @@ def seed_database() -> dict[str, int]:
                 ("EMP-004", "Dr. Jose Ramos", "JR", "GE", None, 18.0, "Available", ["GE 108"]),
                 ("EMP-005", "Prof. Patricia Flores", "PF", "CCIT", None, 21.0, "Available", ["IT 311", "IT 325", "IT 213"]),
                 ("EMP-006", "Prof. Carlo Garcia", "CG", "CABA", None, 18.0, "Available", ["GE 108", "CS 221"]),
+                ("EMP-007", "Admin Scheduler", "AS", "CCIT", "admin@prmsu.edu.ph", 12.0, "Available", ["IT 311", "IT 412"]),
+                ("EMP-008", "Program Coordinator", "MR", "CCIT", "coordinator@prmsu.edu.ph", 15.0, "Available", ["IT 325", "CS 221"]),
             ]
             faculty_ids: dict[str, int] = {}
             for emp_code, full_name, initials, dept_code, email, max_units, avail_status, quals in faculty_spec:

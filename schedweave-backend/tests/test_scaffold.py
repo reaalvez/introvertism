@@ -199,7 +199,7 @@ class TestLiveSeededAPI(unittest.TestCase):
         self.assertEqual(exp_csv.status_code, 200)
         self.assertIn("Algorithm", exp_csv.text)
 
-        # Faculty Portal
+        # Faculty Portal — strictly scoped to each authenticated user's own linked faculty profile
         for path in (
             "/api/v1/portal/schedule",
             "/api/v1/portal/workload",
@@ -208,6 +208,12 @@ class TestLiveSeededAPI(unittest.TestCase):
         ):
             res = self.client.get(path, headers=self.faculty_headers)
             self.assertEqual(res.status_code, 200, f"{path}: {res.text}")
+
+        fac_portal = self.client.get("/api/v1/portal/schedule", headers=self.faculty_headers).json()
+        self.assertEqual(fac_portal["profile"]["full_name"], "Dr. Maria Santos")
+
+        admin_portal = self.client.get("/api/v1/portal/schedule", headers=self.admin_headers).json()
+        self.assertEqual(admin_portal["profile"]["full_name"], "Admin Scheduler")
 
 
 if __name__ == "__main__":

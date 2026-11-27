@@ -21,30 +21,21 @@ router = APIRouter(prefix="/portal", tags=["Faculty Self-Service Portal"])
 
 
 def _resolve_faculty_row(cur: Any, principal: CurrentPrincipalDep) -> dict[str, Any]:
-    if principal.faculty_id is not None:
-        cur.execute(
-            """
-            SELECT id, department_id, employment_status, availability_status, encrypted_payload
-            FROM faculty
-            WHERE id = %s;
-            """,
-            (principal.faculty_id,),
+    if principal.faculty_id is None:
+        raise NotFoundError(
+            "No faculty profile is linked to your account. Ask an administrator to link a faculty record to your user account."
         )
-        row = cur.fetchone()
-        if row:
-            return row
-    # Admin / Coordinator preview falls back to first seeded faculty member
     cur.execute(
         """
         SELECT id, department_id, employment_status, availability_status, encrypted_payload
         FROM faculty
-        ORDER BY id ASC
-        LIMIT 1;
-        """
+        WHERE id = %s;
+        """,
+        (principal.faculty_id,),
     )
     row = cur.fetchone()
     if row is None:
-        raise NotFoundError("No faculty profile found.")
+        raise NotFoundError("Linked faculty profile could not be found.")
     return row
 
 

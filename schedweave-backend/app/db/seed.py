@@ -1,4 +1,4 @@
-"""Idempotent AES-256-GCM encrypted database seeder for SchedWeave (PRMSU Sta. Cruz).
+r"""Idempotent AES-256-GCM encrypted database seeder for SchedWeave (PRMSU Sta. Cruz).
 
 Run from repository root:
     $env:PYTHONPATH = "schedweave-backend"

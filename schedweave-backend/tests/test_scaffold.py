@@ -98,9 +98,14 @@ class TestScaffoldAPI(unittest.TestCase):
         self.assertTrue(expected_prd_paths.issubset(paths))
 
     def test_scaffold_route_returns_structured_501(self) -> None:
-        res = self.client.get("/api/v1/terms")
+        res = self.client.get("/api/v1/catalog/courses")
         self.assertEqual(res.status_code, 501)
         self.assertEqual(res.json()["error"]["code"], "NOT_IMPLEMENTED")
+
+    def test_protected_route_requires_bearer_token(self) -> None:
+        res = self.client.get("/api/v1/terms")
+        self.assertEqual(res.status_code, 401)
+        self.assertEqual(res.json()["error"]["code"], "UNAUTHORIZED")
 
 
 if __name__ == "__main__":

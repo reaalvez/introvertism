@@ -19,6 +19,29 @@ import type { PageId } from "@/types/navigation";
 import type { Role } from "@/types/role";
 import { cn } from "@/utils/cn";
 import {
+  FACULTY_WORKLOAD_BARS,
+  HEATMAP_BASE_VALUES,
+  OBJECTIVE_TRACE_MARKERS,
+  OBJECTIVE_TRACE_POINTS,
+} from "@/data/analyticsData";
+import { BENCHMARK_METHODS, REPRODUCIBILITY_RECORDS } from "@/data/benchmarksData";
+import {
+  CATALOG_PROGRAMS,
+  CATALOG_SECTIONS,
+  CATALOG_TAB_COUNTS,
+  CATALOG_TABS,
+  type CatalogTab,
+} from "@/data/catalogData";
+import { INITIAL_SOFT_WEIGHTS } from "@/data/constraintsData";
+import { READINESS_STEPS, RECENT_ACTIVITIES } from "@/data/dashboardData";
+import { CANDIDATE_RELAXATIONS, CONFLICT_RULE_GROUPS } from "@/data/diagnosticsData";
+import { INITIAL_AVAILABILITY_SLOTS, QUALIFIED_COURSES } from "@/data/facultyData";
+import { SIMULATION_LOG_LINES, SIMULATION_TRACE_BARS } from "@/data/generationData";
+import { PORTAL_PREFERENCE_OPTIONS, PORTAL_PREFERENCE_SUMMARY } from "@/data/portalData";
+import { REPAIR_DIFF_ITEMS, REPAIR_STEPS } from "@/data/repairData";
+import { ACADEMIC_TERMS } from "@/data/termsData";
+import { WORKSPACE_DAY_DATES, WORKSPACE_SECTION_FILTERS } from "@/data/workspaceData";
+import {
   constraints, courses, days, faculty, rooms, scheduleEvents, times,
   type ScheduleEvent
 } from "./data/mockData";
@@ -36,15 +59,9 @@ function Dashboard({ go }: { go: (p: PageId) => void }) {
       <Card className="span-2">
         <div className="card-head"><div><h2>Schedule readiness</h2><p>AY 2026–2027 · 1st Semester</p></div><Badge tone="warning">Draft v8</Badge></div>
         <div className="readiness">
-          {[
-            ["Master data validated", "250 offerings, 44 faculty, 18 rooms", true],
-            ["Policy snapshot approved", "POL-2026-1.4 · approved by Office of the Dean", true],
-            ["Joint schedule generated", "FEASIBLE · simulated run SW-0842", true],
-            ["Department review", "3 of 4 departments approved", false],
-            ["Official publication", "Blocked until all reviews are complete", false],
-          ].map(([a,b,ok], i) => <div className="readiness-row" key={String(a)}>
-            <span className={cn("step-dot", ok && "done")}>{ok ? <Check size={14}/> : i + 1}</span>
-            <div><strong>{a}</strong><small>{b}</small></div>{ok ? <Badge tone="success">Complete</Badge> : <Badge tone="neutral">Pending</Badge>}
+          {READINESS_STEPS.map((step, i) => <div className="readiness-row" key={step.title}>
+            <span className={cn("step-dot", step.completed && "done")}>{step.completed ? <Check size={14}/> : i + 1}</span>
+            <div><strong>{step.title}</strong><small>{step.detail}</small></div>{step.completed ? <Badge tone="success">Complete</Badge> : <Badge tone="neutral">Pending</Badge>}
           </div>)}
         </div>
         <button className="text-action" onClick={() => go("workspace")}>Open review workspace <ArrowRight size={14}/></button>
@@ -59,12 +76,7 @@ function Dashboard({ go }: { go: (p: PageId) => void }) {
       <Card className="span-2">
         <div className="card-head"><div><h2>Recent activity</h2><p>Audit-ready administrative actions</p></div><button className="link">View audit log</button></div>
         <div className="activity-list">
-          {[
-            ["MR", "Maria Reyes", "Submitted BSIT schedule for department review", "12 min ago", "Review"],
-            ["AS", "Admin Santos", "Approved policy snapshot POL-2026-1.4", "1 hr ago", "Policy"],
-            ["SW", "SchedWeave", "Completed independent hard-constraint validation", "2 hrs ago", "System"],
-            ["LC", "Liza Cruz", "Updated faculty availability for Fridays", "Yesterday", "Faculty"],
-          ].map(r => <div className="activity-row" key={r[2]}><span className="avatar">{r[0]}</span><div><strong>{r[1]}</strong><p>{r[2]}</p></div><Badge>{r[4]}</Badge><time>{r[3]}</time></div>)}
+          {RECENT_ACTIVITIES.map(r => <div className="activity-row" key={r.description}><span className="avatar">{r.initials}</span><div><strong>{r.actor}</strong><p>{r.description}</p></div><Badge>{r.category}</Badge><time>{r.timestamp}</time></div>)}
         </div>
       </Card>
       <Card>
@@ -84,7 +96,7 @@ function Terms() {
   return <><PageHeader page="terms" action={<Button icon={<Plus size={16}/>}>Create term</Button>}/>
     <div className="two-col">
       <Card><div className="card-head"><div><h2>Academic terms</h2><p>3 configured terms</p></div><Search size={17}/></div>
-        <div className="term-list">{["AY 2026–2027","AY 2025–2026","Summer 2026"].map((t,i)=><button key={t} onClick={()=>setActive(t)} className={cn("term-item", active===t&&"active")}><span className="term-icon"><CalendarDays size={18}/></span><span><strong>{t}</strong><small>{i===0?"1st Semester · Aug 10–Dec 18":"Archived term"}</small></span>{i===0&&<Badge tone="success">Active</Badge>}<ChevronRight size={16}/></button>)}</div>
+        <div className="term-list">{ACADEMIC_TERMS.map((t)=><button key={t.label} onClick={()=>setActive(t.label)} className={cn("term-item", active===t.label&&"active")}><span className="term-icon"><CalendarDays size={18}/></span><span><strong>{t.label}</strong><small>{t.subtitle}</small></span>{t.active&&<Badge tone="success">Active</Badge>}<ChevronRight size={16}/></button>)}</div>
       </Card>
       <Card><div className="card-head"><div><h2>{active}</h2><p>Term configuration</p></div><Button variant="secondary" icon={<Pencil size={14}/>}>Edit</Button></div>
         <div className="form-grid">
@@ -104,30 +116,25 @@ function Terms() {
 }
 
 function Catalog() {
-  const [tab,setTab]=useState("Courses");
+  const [tab,setTab]=useState<CatalogTab>("Courses");
   return <><PageHeader page="catalog" action={<><Button variant="secondary" icon={<Download size={16}/>}>Import CSV</Button><Button icon={<Plus size={16}/>}>Add {tab.slice(0,-1)}</Button></>}/>
-    <Card><div className="tabs">{["Programs","Courses","Sections"].map(t=><button key={t} className={tab===t?"active":""} onClick={()=>setTab(t)}>{t}<span>{t==="Programs"?4:t==="Courses"?52:18}</span></button>)}</div>
+    <Card><div className="tabs">{CATALOG_TABS.map(t=><button key={t} className={tab===t?"active":""} onClick={()=>setTab(t)}>{t}<span>{CATALOG_TAB_COUNTS[t]}</span></button>)}</div>
       <div className="toolbar"><div className="search"><Search size={16}/><input placeholder={`Search ${tab.toLowerCase()}...`}/></div><Select><option>All programs</option><option>BSIT</option><option>BSCS</option></Select><Button variant="secondary" icon={<SlidersHorizontal size={15}/>}>Filters</Button></div>
       {tab==="Courses" ? <DataTable headers={["Course","Program","Units","Contact hours","Room requirement","Status"]} rows={courses.map(c=>[
         <div><strong>{c.code}</strong><small>{c.title}</small></div>,c.program,c.units,c.hours,c.room,<Badge tone="success">Ready</Badge>
-      ])}/> : tab==="Programs" ? <DataTable headers={["Program","Code","Department","Offerings","Sections","Readiness"]} rows={[
-        ["Bachelor of Science in Information Technology","BSIT","College of Communication & Information Technology","28","8",<Badge tone="success">100%</Badge>],
-        ["Bachelor of Science in Computer Science","BSCS","College of Communication & Information Technology","24","6",<Badge tone="success">96%</Badge>],
-        ["Bachelor of Science in Accountancy","BSA","College of Accountancy & Business Administration","31","4",<Badge tone="warning">Review</Badge>],
-      ]}/> : <DataTable headers={["Section","Program","Year level","Students","Offerings","Status"]} rows={[
-        ["BSIT 1A","BSIT","1st year","38","9",<Badge tone="success">Complete</Badge>],
-        ["BSIT 2A","BSIT","2nd year","35","10",<Badge tone="success">Complete</Badge>],
-        ["BSCS 2A","BSCS","2nd year","32","9",<Badge tone="warning">1 issue</Badge>],
-        ["BSIT 4A","BSIT","4th year","29","8",<Badge tone="success">Complete</Badge>],
-      ]}/>}
-      <div className="table-footer"><span>Showing 1–5 of {tab==="Courses"?52:tab==="Programs"?4:18}</span><div><button><ChevronLeft size={15}/></button><button className="active">1</button><button>2</button><button><ChevronRight size={15}/></button></div></div>
+      ])}/> : tab==="Programs" ? <DataTable headers={["Program","Code","Department","Offerings","Sections","Readiness"]} rows={CATALOG_PROGRAMS.map(p=>[
+        p.name,p.code,p.department,p.offerings,p.sections,<Badge tone={p.readinessTone}>{p.readinessLabel}</Badge>
+      ])}/> : <DataTable headers={["Section","Program","Year level","Students","Offerings","Status"]} rows={CATALOG_SECTIONS.map(s=>[
+        s.name,s.program,s.yearLevel,s.students,s.offerings,<Badge tone={s.statusTone}>{s.statusLabel}</Badge>
+      ])}/>}
+      <div className="table-footer"><span>Showing 1–5 of {CATALOG_TAB_COUNTS[tab]}</span><div><button><ChevronLeft size={15}/></button><button className="active">1</button><button>2</button><button><ChevronRight size={15}/></button></div></div>
     </Card>
   </>;
 }
 
 function FacultyPage() {
   const [selected,setSelected]=useState(0);
-  const [slots,setSlots]=useState(new Set(["Monday-08:00","Monday-09:00","Tuesday-10:00","Wednesday-08:00","Thursday-13:00","Friday-10:00"]));
+  const [slots,setSlots]=useState(new Set(INITIAL_AVAILABILITY_SLOTS));
   const toggle=(s:string)=>setSlots(p=>{const n=new Set(p);n.has(s)?n.delete(s):n.add(s);return n});
   return <><PageHeader page="faculty" action={<Button icon={<Plus size={16}/>}>Add faculty</Button>}/>
     <div className="faculty-layout">
@@ -138,7 +145,7 @@ function FacultyPage() {
         <div className="load-strip"><span><strong>{faculty[selected].load} units</strong><small>Current assigned load</small></span><div className="progress"><span style={{width:`${faculty[selected].load/faculty[selected].max*100}%`}}/></div><span>{faculty[selected].max} max</span></div>
         <div className="legend"><span><i className="available"/>Available / preferred</span><span><i className="unavailable"/>Unavailable</span><span><i className="neutral"/>No preference</span></div>
         <div className="availability-grid"><div/>{days.map(d=><strong key={d}>{d.slice(0,3)}</strong>)}{times.slice(0,7).map(t=><><span key={t}>{t}</span>{days.map(d=>{const k=`${d}-${t}`;return <button aria-label={`${d} ${t}`} className={slots.has(k)?"available":""} onClick={()=>toggle(k)} key={k}>{slots.has(k)&&<Check size={14}/>}</button>})}</>)}</div>
-        <div className="qualification-row"><div><h3>Qualified courses</h3><p>Approved course–faculty matrix</p></div>{["IT 311","CS 214","IT 325","IT 412"].map(c=><Badge key={c} tone="blue">{c}</Badge>)}<Button variant="ghost" icon={<Plus size={14}/>}>Edit</Button></div>
+        <div className="qualification-row"><div><h3>Qualified courses</h3><p>Approved course–faculty matrix</p></div>{QUALIFIED_COURSES.map(c=><Badge key={c} tone="blue">{c}</Badge>)}<Button variant="ghost" icon={<Plus size={14}/>}>Edit</Button></div>
       </Card>
     </div>
   </>;
@@ -157,7 +164,7 @@ function RoomsPage() {
 }
 
 function ConstraintsPage() {
-  const [weights,setWeights]=useState<Record<string,number>>({S02:75,S04:45,S05:30});
+  const [weights,setWeights]=useState<Record<string,number>>(INITIAL_SOFT_WEIGHTS);
   return <><PageHeader page="constraints" action={<><Badge tone="success">POL-2026-1.4 · Approved</Badge><Button icon={<Save size={15}/>}>Save new version</Button></>}/>
     <div className="constraint-top"><Card><small>ACTIVE PROFILE</small><h2>Balanced academic quality</h2><p>Prioritizes preference satisfaction and fairness while minimizing student and faculty gaps.</p><div><Badge tone="blue">6 hard rules</Badge><Badge tone="violet">8 soft rules</Badge></div></Card><Card><small>POLICY SNAPSHOT</small><h2>Immutable per solver run</h2><p>Every generation run stores this exact policy version, values, approval, and effective date.</p><button className="text-action">View version history <ArrowRight size={14}/></button></Card></div>
     <Card><div className="card-head"><div><h2>Constraint groups</h2><p>Human-readable labels also appear in diagnostic explanations.</p></div><Select><option>All constraints</option><option>Hard</option><option>Soft</option></Select></div>
@@ -189,8 +196,8 @@ function GenerationPage() {
           <p>{done?"Validated incumbent ready for review":running?progress<28?"Building coordinated time, room, and faculty model…":progress<65?"Searching for first feasible incumbent…":"Adaptive neighborhood refinement…":"Waiting to begin"}</p>
         </div>
         <div className="run-stats"><span><small>Best objective</small><strong>{done?"1,196":running?Math.round(2800-progress*15).toLocaleString():"—"}</strong></span><span><small>Unassigned</small><strong>{progress>50?"2":"—"}</strong></span><span><small>Hard conflicts</small><strong>{progress>70?"0":"—"}</strong></span><span><small>Elapsed</small><strong>{running?"06:42":"00:00"}</strong></span></div>
-        <div className="trace-chart">{[22,28,37,42,55,59,67,71,74,78,82,86].map((h,i)=><i key={i} style={{height:`${Math.min(h,progress)}%`}}/>)}</div>
-        <div className="log-lines"><span><time>14:08:12</time> Input and policy hashes verified</span><span><time>14:08:14</time> Pre-solve sanity checks passed</span><span><time>14:09:36</time> Valid incumbent found · 0 hard conflicts</span><span><time>14:13:08</time> New global best · reward 5</span></div>
+        <div className="trace-chart">{SIMULATION_TRACE_BARS.map((h,i)=><i key={i} style={{height:`${Math.min(h,progress)}%`}}/>)}</div>
+        <div className="log-lines">{SIMULATION_LOG_LINES.map(line=><span key={line.time}><time>{line.time}</time> {line.message}</span>)}</div>
       </Card>
     </div>
   </>;
@@ -200,9 +207,9 @@ function Workspace() {
   const [events,setEvents]=useState(scheduleEvents); const [filter,setFilter]=useState("All sections"); const [edit,setEdit]=useState<ScheduleEvent|null>(null);
   const visible=filter==="All sections"?events:events.filter(e=>e.section===filter);
   return <><PageHeader page="workspace" action={<><Button variant="secondary" icon={<RefreshCw size={15}/>}>Version history</Button><Button icon={<Check size={15}/>}>Submit for review</Button></>}/>
-    <div className="workspace-bar"><div><Badge tone="warning">Draft v8</Badge><span>Last saved 4 minutes ago</span></div><div><Select value={filter} onChange={setFilter}><option>All sections</option><option>BSIT 3A</option><option>BSCS 2A</option><option>BSIT 2A</option></Select><Button variant="secondary" icon={<SlidersHorizontal size={15}/>}>Filters</Button></div></div>
+    <div className="workspace-bar"><div><Badge tone="warning">Draft v8</Badge><span>Last saved 4 minutes ago</span></div><div><Select value={filter} onChange={setFilter}>{WORKSPACE_SECTION_FILTERS.map(f=><option key={f}>{f}</option>)}</Select><Button variant="secondary" icon={<SlidersHorizontal size={15}/>}>Filters</Button></div></div>
     <Card className="timetable-card">
-      <div className="timetable"><div className="time-head"/>{days.map(d=><div className="day-head" key={d}><strong>{d}</strong><span>{d==="Monday"?"10 Aug":d==="Tuesday"?"11 Aug":d==="Wednesday"?"12 Aug":d==="Thursday"?"13 Aug":"14 Aug"}</span></div>)}{times.slice(0,7).map((t,ti)=><div className="time-row" style={{gridRow:ti+2}} key={t}>{t}</div>)}{days.map((d,di)=>times.slice(0,7).map((t,ti)=><div className="grid-cell" style={{gridColumn:di+2,gridRow:ti+2}} key={d+t}/>))}
+      <div className="timetable"><div className="time-head"/>{days.map(d=><div className="day-head" key={d}><strong>{d}</strong><span>{WORKSPACE_DAY_DATES[d]}</span></div>)}{times.slice(0,7).map((t,ti)=><div className="time-row" style={{gridRow:ti+2}} key={t}>{t}</div>)}{days.map((d,di)=>times.slice(0,7).map((t,ti)=><div className="grid-cell" style={{gridColumn:di+2,gridRow:ti+2}} key={d+t}/>))}
         {visible.map(e=>{const di=days.indexOf(e.day),ti=times.indexOf(e.time);return <button onClick={()=>setEdit(e)} key={e.id} className={cn("event",e.color)} style={{gridColumn:di+2,gridRow:`${ti+2} / span 2`}}><span>{e.code}</span><strong>{e.title}</strong><small>{e.section} · {e.room}</small><small>{e.faculty}</small></button>})}
       </div>
       <div className="timetable-footer"><span><i className="blue"/>Lecture</span><span><i className="teal"/>Computer laboratory</span><span><i className="violet"/>Project / flexible</span><span><i className="gold"/>General education</span><span className="push"><ShieldCheck size={15}/> Independently validated · 0 hard conflicts</span></div>
@@ -214,14 +221,10 @@ function Workspace() {
 function RepairPage() {
   const [step,setStep]=useState(1);
   return <><PageHeader page="repair" action={<Badge tone="warning"><Sparkles size={12}/> Simulated repair</Badge>}/>
-    <div className="repair-steps">{["Declare disruption","Set protection scope","Review repair diff","Approve"].map((s,i)=><div className={cn(i+1<=step&&"active")} key={s}><span>{i+1<step?<Check size={14}/>:i+1}</span><strong>{s}</strong></div>)}</div>
+    <div className="repair-steps">{REPAIR_STEPS.map((s,i)=><div className={cn(i+1<=step&&"active")} key={s}><span>{i+1<step?<Check size={14}/>:i+1}</span><strong>{s}</strong></div>)}</div>
     {step<3?<div className="generate-layout"><Card><div className="card-head"><div><h2>{step===1?"Disruption details":"Protection & movement budget"}</h2><p>Baseline: Published v7 · Aug 4, 2026</p></div></div>{step===1?<div className="stack-form"><Select label="Disruption type"><option>Room unavailable</option><option>Faculty unavailable</option><option>Slot blocked</option><option>Section added</option></Select><Select label="Affected resource"><option>ICT Lab 2</option></Select><div className="form-grid"><label><span>Effective from</span><input type="date" defaultValue="2026-08-17"/></label><label><span>Until</span><input type="date" defaultValue="2026-08-21"/></label></div><label><span>Reason</span><textarea defaultValue="Network infrastructure maintenance and laboratory rewiring."/></label></div>:<div className="stack-form"><label><span>Maximum changed classes</span><input type="range" min="2" max="20" defaultValue="8"/></label><label className="check-row"><input type="checkbox" defaultChecked/><span><strong>Freeze unaffected Monday classes</strong><small>Protect 38 scheduled events from movement.</small></span></label><label className="check-row"><input type="checkbox" defaultChecked/><span><strong>Escalating repair radius</strong><small>Widen neighborhood only when local repair fails.</small></span></label></div>}<Button onClick={()=>setStep(step+1)} icon={<ArrowRight size={15}/>}>Continue</Button></Card><Card><h2>Impact preview</h2><div className="impact-number">4</div><p className="center">sessions directly affected</p><div className="impact-list"><span><strong>2</strong> faculty</span><span><strong>3</strong> sections</span><span><strong>1</strong> room</span></div><div className="inline-note"><ShieldCheck size={17}/><span><strong>Published schedule remains authoritative</strong><small>No changes apply until the repair is reviewed and approved.</small></span></div></Card></div>:
       <Card><div className="card-head"><div><h2>Proposed minimal-change diff</h2><p>4 forced changes · 2 discretionary ripple changes · 244 events preserved</p></div><Badge tone="success">FEASIBLE</Badge></div><div className="simulation-label"><Sparkles size={15}/><span>This is a simulated repair proposal, not an actual solver result.</span></div>
-        <div className="diff-list">{[
-          ["CS 214 · BSCS 2A","Mon 10:00 · ICT Lab 2","Mon 13:00 · ICT Lab 1","Room closure","Forced"],
-          ["IT 213 · BSIT 2A","Fri 10:00 · ICT Lab 2","Fri 10:00 · ICT Lab 1","Room closure","Forced"],
-          ["IT 325 · BSIT 3A","Tue 09:00 · ICT Lab 1","Tue 10:00 · ICT Lab 1","Make room for displaced lab","Ripple"],
-        ].map(r=><div className="diff-row" key={r[0]}><div><strong>{r[0]}</strong><Badge tone={r[4]==="Forced"?"danger":"warning"}>{r[4]}</Badge></div><span><small>Before</small>{r[1]}</span><ArrowRight size={17}/><span><small>After</small>{r[2]}</span><span><small>Reason</small>{r[3]}</span><button className="icon-btn"><LockKeyhole size={16}/></button></div>)}</div><div className="approval-bar"><span><ShieldCheck size={18}/><span><strong>Hard validation passed</strong><small>0 room, faculty, or section conflicts</small></span></span><div><Button variant="secondary" onClick={()=>setStep(1)}>Discard</Button><Button onClick={()=>setStep(4)} icon={<Check size={15}/>}>{step===4?"Approved":"Approve repair draft"}</Button></div></div>
+        <div className="diff-list">{REPAIR_DIFF_ITEMS.map(r=><div className="diff-row" key={r.title}><div><strong>{r.title}</strong><Badge tone={r.kind==="Forced"?"danger":"warning"}>{r.kind}</Badge></div><span><small>Before</small>{r.before}</span><ArrowRight size={17}/><span><small>After</small>{r.after}</span><span><small>Reason</small>{r.reason}</span><button className="icon-btn"><LockKeyhole size={16}/></button></div>)}</div><div className="approval-bar"><span><ShieldCheck size={18}/><span><strong>Hard validation passed</strong><small>0 room, faculty, or section conflicts</small></span></span><div><Button variant="secondary" onClick={()=>setStep(1)}>Discard</Button><Button onClick={()=>setStep(4)} icon={<Check size={15}/>}>{step===4?"Approved":"Approve repair draft"}</Button></div></div>
       </Card>}
   </>;
 }
@@ -231,17 +234,9 @@ function Diagnostics() {
   return <><PageHeader page="diagnostics" action={<Button variant="secondary" icon={<Download size={15}/>}>Export report</Button>}/>
     <div className="diagnostic-banner"><span><AlertTriangle size={22}/></span><div><Badge tone="danger">INFEASIBLE · PROVEN</Badge><h2>Lab capacity conflict for BSIT second-year offerings</h2><p>Under the exact policy snapshot and input model, the selected constraint groups cannot all hold simultaneously.</p></div><div><small>Diagnostic confidence</small><strong>High</strong><small>Sufficient core · not necessarily minimal</small></div></div>
     <div className="diagnostic-layout"><Card><div className="card-head"><div><h2>Conflicting rule groups</h2><p>Core extracted from controlled assumption groups</p></div></div>
-      {[
-        ["H05","Room suitability","14 required computer-lab hours exceed 12 compatible available hours during Mon–Wed.","4 offerings"],
-        ["H07","Permitted teaching windows","BSIT 2A is restricted to the 08:00–15:00 teaching window.","1 section"],
-        ["H08","Locked institutional events","Two compatible lab slots are blocked by fixed campus events.","2 locks"],
-      ].map((x,i)=><button className="core-row" onClick={()=>setExpanded(i===expanded?-1:i)} key={x[0]}><span className="rule-code hard">{x[0]}</span><span><strong>{x[1]}</strong><small>{x[2]}</small>{expanded===i&&<p>Evidence verified against input snapshot SNAP-2026-1-008 and policy POL-2026-1.4.</p>}</span><Badge tone="danger">{x[3]}</Badge><ChevronDown size={16}/></button>)}
+      {CONFLICT_RULE_GROUPS.map((x,i)=><button className="core-row" onClick={()=>setExpanded(i===expanded?-1:i)} key={x.code}><span className="rule-code hard">{x.code}</span><span><strong>{x.name}</strong><small>{x.detail}</small>{expanded===i&&<p>Evidence verified against input snapshot SNAP-2026-1-008 and policy POL-2026-1.4.</p>}</span><Badge tone="danger">{x.countLabel}</Badge><ChevronDown size={16}/></button>)}
     </Card><Card><div className="card-head"><div><h2>Candidate relaxations</h2><p>Administrative options · not automatic policy changes</p></div></div>
-      <div className="relaxations">{[
-        ["Open ICT Lab 1 on Wednesday 15:00–17:00","Resolves estimated shortage","Low institutional impact"],
-        ["Review one locked campus event","Releases 2 compatible lab-hours","Requires registrar approval"],
-        ["Authorize Friday afternoon window","Adds 4 potential lab-hours","Affects BSIT 2A cohort"],
-      ].map((r,i)=><div key={r[0]}><span>{i+1}</span><div><strong>{r[0]}</strong><p>{r[1]}</p><small>{r[2]}</small></div><button className="link">Evaluate</button></div>)}</div>
+      <div className="relaxations">{CANDIDATE_RELAXATIONS.map((r,i)=><div key={r.title}><span>{i+1}</span><div><strong>{r.title}</strong><p>{r.effect}</p><small>{r.impact}</small></div><button className="link">Evaluate</button></div>)}</div>
       <div className="proof-note"><CircleHelp size={18}/><p><strong>What this result means</strong>This run proves infeasibility only for the exact frozen model. Suggestions are candidate relaxations and require institutional review.</p></div>
     </Card></div>
   </>;
@@ -250,25 +245,24 @@ function Diagnostics() {
 function Analytics() {
   return <><PageHeader page="analytics" action={<Select><option>Draft v8</option><option>Published v7</option></Select>}/>
     <div className="metrics-grid"><MetricCard label="Coverage" value="98.4%" delta="4 unassigned meetings" icon={<ClipboardCheck/>}/><MetricCard label="Mean faculty load" value="16.2" delta="MAD 1.8 units" icon={<Users/>} tone="violet"/><MetricCard label="Room utilization" value="76.2%" delta="Peak Wednesday · 82%" icon={<Building2/>} tone="gold"/><MetricCard label="Soft penalty" value="1,284" delta="−12.6% from v7" icon={<Activity/>} tone="green"/></div>
-    <div className="analytics-grid"><Card><div className="card-head"><div><h2>Faculty workload distribution</h2><p>Units by comparable full-time faculty cohort</p></div><Badge tone="neutral">Mean 16.2</Badge></div><div className="bar-chart">{[["M. Santos",18],["A. Reyes",17],["L. Cruz",15],["J. Ramos",12],["P. Flores",19],["C. Garcia",16]].map(([n,v])=><div key={n}><span>{n}</span><i><b style={{width:`${Number(v)/21*100}%`}}/></i><strong>{v}</strong></div>)}</div></Card>
-      <Card><div className="card-head"><div><h2>Room utilization</h2><p>Used compatible hours by weekday</p></div></div><div className="heatmap">{days.map((d,di)=><div key={d}><strong>{d.slice(0,3)}</strong>{[62,75,84,56,71,81].map((v,i)=><span key={i} style={{opacity:.25+(v+(di*3))*.007}} title={`${Math.min(v+di*3,96)}%`}>{Math.min(v+di*3,96)}</span>)}</div>)}</div><div className="heat-legend"><span>Lower</span><i/><i/><i/><i/><span>Higher</span></div></Card>
-      <Card className="span-2"><div className="card-head"><div><h2>Objective improvement trace</h2><p>Simulated best incumbent over elapsed time</p></div><Badge tone="warning">Simulated</Badge></div><svg className="line-chart" viewBox="0 0 900 190" role="img" aria-label="Objective penalty decreasing over time"><path className="gridline" d="M40 30H880M40 75H880M40 120H880M40 165H880"/><polyline points="40,24 100,48 160,68 220,72 280,96 340,102 400,121 460,127 520,141 580,142 640,151 700,158 760,159 820,166 880,170"/><g>{[[40,24],[220,72],[400,121],[580,142],[760,159],[880,170]].map((p,i)=><circle key={i} cx={p[0]} cy={p[1]} r="4"/>)}</g></svg></Card>
+    <div className="analytics-grid"><Card><div className="card-head"><div><h2>Faculty workload distribution</h2><p>Units by comparable full-time faculty cohort</p></div><Badge tone="neutral">Mean 16.2</Badge></div><div className="bar-chart">{FACULTY_WORKLOAD_BARS.map(({name,units})=><div key={name}><span>{name}</span><i><b style={{width:`${units/21*100}%`}}/></i><strong>{units}</strong></div>)}</div></Card>
+      <Card><div className="card-head"><div><h2>Room utilization</h2><p>Used compatible hours by weekday</p></div></div><div className="heatmap">{days.map((d,di)=><div key={d}><strong>{d.slice(0,3)}</strong>{HEATMAP_BASE_VALUES.map((v,i)=><span key={i} style={{opacity:.25+(v+(di*3))*.007}} title={`${Math.min(v+di*3,96)}%`}>{Math.min(v+di*3,96)}</span>)}</div>)}</div><div className="heat-legend"><span>Lower</span><i/><i/><i/><i/><span>Higher</span></div></Card>
+      <Card className="span-2"><div className="card-head"><div><h2>Objective improvement trace</h2><p>Simulated best incumbent over elapsed time</p></div><Badge tone="warning">Simulated</Badge></div><svg className="line-chart" viewBox="0 0 900 190" role="img" aria-label="Objective penalty decreasing over time"><path className="gridline" d="M40 30H880M40 75H880M40 120H880M40 165H880"/><polyline points={OBJECTIVE_TRACE_POINTS}/><g>{OBJECTIVE_TRACE_MARKERS.map((p,i)=><circle key={i} cx={p[0]} cy={p[1]} r="4"/>)}</g></svg></Card>
     </div>
   </>;
 }
 
 function Benchmarks() {
   const [running,setRunning]=useState(false);
-  const methods=[["Joint CP-SAT + adaptive ALNS","98.4%","1,284","06:42","0"],["Joint CP-SAT only","98.0%","1,472","05:00","0"],["Phased CP-SAT baseline","94.8%","1,986","05:00","0"],["Plain genetic algorithm","91.6%","2,341","05:00","2"],["Recorded manual schedule","96.0%","—","Descriptive","3"]];
   return <><PageHeader page="benchmarks" action={<Button onClick={()=>setRunning(!running)} icon={running?<X size={15}/>:<Play size={15}/>}>{running?"Cancel simulated run":"New experiment"}</Button>}/>
     <div className="notice"><FlaskConical size={16}/><strong>Research mode</strong><span>Outcomes are fictional prototype data. No comparative performance claim is established.</span></div>
     <Card><div className="experiment-head"><div><Badge tone="blue">EXP-026</Badge><h2>Matched algorithm comparison · Campus Pilot S1</h2><p>30 seeded repetitions · 5 min budget · SNAP-2026-1-008 · identical policy and hardware</p></div><Badge tone={running?"blue":"success"}>{running?"RUNNING 3/30":"COMPLETE"}</Badge></div>
-      <DataTable headers={["Method","Feasibility rate","Median penalty","Median runtime","Hard conflicts"]} rows={methods.map((m,i)=>[
-        <div><strong>{m[0]}</strong><small>{i===0?"Proposed condition D":i===4?"Descriptive reference":"Required baseline"}</small></div>,m[1],m[2],m[3],<Badge tone={m[4]==="0"?"success":"danger"}>{m[4]}</Badge>
+      <DataTable headers={["Method","Feasibility rate","Median penalty","Median runtime","Hard conflicts"]} rows={BENCHMARK_METHODS.map((m)=>[
+        <div><strong>{m.name}</strong><small>{m.role}</small></div>,m.feasibilityRate,m.medianPenalty,m.medianRuntime,<Badge tone={m.hardConflicts==="0"?"success":"danger"}>{m.hardConflicts}</Badge>
       ])}/>
     </Card>
     <div className="benchmark-bottom"><Card><h2>Experiment controls</h2><div className="form-grid"><Select label="Dataset"><option>Campus Pilot S1</option></Select><label><span>Repetitions</span><input value="30" readOnly/></label><label><span>Time budget</span><input value="300 seconds" readOnly/></label><label><span>Seed sequence</span><input value="104729 + run index" readOnly/></label></div><div className="inline-note"><ShieldCheck size={17}/><span><strong>Matched comparison</strong><small>Same instance, objective definitions, policy, hardware, and stopping rules.</small></span></div></Card>
-    <Card><h2>Reproducibility record</h2><div className="repro-list"><span><small>Input hash</small><code>f8a2…c91d</code></span><span><small>Policy hash</small><code>4e17…98bc</code></span><span><small>Model version</small><code>joint-v0.8.2</code></span><span><small>Compute profile</small><code>8 vCPU · 16 GB</code></span></div><Button variant="secondary" icon={<Download size={15}/>}>Export thesis CSV</Button></Card></div>
+    <Card><h2>Reproducibility record</h2><div className="repro-list">{REPRODUCIBILITY_RECORDS.map(r=><span key={r.label}><small>{r.label}</small><code>{r.value}</code></span>)}</div><Button variant="secondary" icon={<Download size={15}/>}>Export thesis CSV</Button></Card></div>
   </>;
 }
 
@@ -277,8 +271,8 @@ function FacultyPortal() {
   return <><PageHeader page="portal" action={<Badge tone="success">Published v7</Badge>}/>
     <div className="portal-welcome"><div className="avatar big">MS</div><div><p>Welcome back,</p><h2>Dr. Maria Santos</h2><span>Information Technology · Full-time faculty</span></div><div><small>Current workload</small><strong>18 / 21 units</strong><div className="progress"><span style={{width:"86%"}}/></div></div></div>
     <div className="tabs portal-tabs"><button className={view==="schedule"?"active":""} onClick={()=>setView("schedule")}>My schedule</button><button className={view==="preferences"?"active":""} onClick={()=>setView("preferences")}>Availability & preferences</button><button className={view==="requests"?"active":""} onClick={()=>setView("requests")}>Change requests <span>1</span></button></div>
-    {view==="schedule"?<div className="portal-grid"><Card><div className="card-head"><div><h2>This week</h2><p>AY 2026–2027 · First Semester</p></div><Button variant="secondary" icon={<Download size={15}/>}>Download</Button></div><div className="personal-list">{scheduleEvents.filter(e=>e.faculty.includes("Santos")).map(e=><div key={e.id}><span><strong>{e.day.slice(0,3)}</strong><small>{e.time}</small></span><i className={e.color}/><div><strong>{e.code} · {e.title}</strong><p>{e.section} · {e.room}</p></div><Badge tone="success">Confirmed</Badge></div>)}</div></Card><Card><h2>Preference summary</h2><div className="preference-score"><strong>87%</strong><span>preferences satisfied</span></div><div className="summary-list"><span><Check size={15}/> Tuesday morning protected</span><span><Check size={15}/> No classes after 17:00</span><span><Check size={15}/> Preferred courses assigned</span></div><button className="text-action" onClick={()=>setView("preferences")}>Update preferences <ArrowRight size={14}/></button></Card></div>:
-    view==="preferences"?<Card><div className="card-head"><div><h2>Availability submission</h2><p>Window closes August 2, 2026 · hard unavailability is distinct from preferences</p></div><Badge tone="success">Submitted</Badge></div><div className="preference-options">{["Preferred","Available","Avoid","Unavailable"].map((x,i)=><button className={i===0?"active":""} key={x}><i className={`p${i}`}/>{x}</button>)}</div><div className="availability-grid compact"><div/>{days.map(d=><strong key={d}>{d.slice(0,3)}</strong>)}{times.slice(0,6).map(t=><><span key={t}>{t}</span>{days.map((d,i)=><button className={(i+(t.charCodeAt(1)))%5===0?"unavailable":(i%3===0?"available":"")} key={d+t}/>)}</>)}</div><div className="modal-actions"><Button variant="secondary">Reset</Button><Button icon={<Save size={15}/>}>Save submission</Button></div></Card>:
+    {view==="schedule"?<div className="portal-grid"><Card><div className="card-head"><div><h2>This week</h2><p>AY 2026–2027 · First Semester</p></div><Button variant="secondary" icon={<Download size={15}/>}>Download</Button></div><div className="personal-list">{scheduleEvents.filter(e=>e.faculty.includes("Santos")).map(e=><div key={e.id}><span><strong>{e.day.slice(0,3)}</strong><small>{e.time}</small></span><i className={e.color}/><div><strong>{e.code} · {e.title}</strong><p>{e.section} · {e.room}</p></div><Badge tone="success">Confirmed</Badge></div>)}</div></Card><Card><h2>Preference summary</h2><div className="preference-score"><strong>87%</strong><span>preferences satisfied</span></div><div className="summary-list">{PORTAL_PREFERENCE_SUMMARY.map(item=><span key={item}><Check size={15}/> {item}</span>)}</div><button className="text-action" onClick={()=>setView("preferences")}>Update preferences <ArrowRight size={14}/></button></Card></div>:
+    view==="preferences"?<Card><div className="card-head"><div><h2>Availability submission</h2><p>Window closes August 2, 2026 · hard unavailability is distinct from preferences</p></div><Badge tone="success">Submitted</Badge></div><div className="preference-options">{PORTAL_PREFERENCE_OPTIONS.map((x,i)=><button className={i===0?"active":""} key={x}><i className={`p${i}`}/>{x}</button>)}</div><div className="availability-grid compact"><div/>{days.map(d=><strong key={d}>{d.slice(0,3)}</strong>)}{times.slice(0,6).map(t=><><span key={t}>{t}</span>{days.map((d,i)=><button className={(i+(t.charCodeAt(1)))%5===0?"unavailable":(i%3===0?"available":"")} key={d+t}/>)}</>)}</div><div className="modal-actions"><Button variant="secondary">Reset</Button><Button icon={<Save size={15}/>}>Save submission</Button></div></Card>:
     <Card><div className="card-head"><div><h2>Change requests</h2><p>Requests route to the scheduling administrator for review.</p></div><Button icon={<Plus size={15}/>}>New request</Button></div><div className="empty-state"><Clock3/><h3>One request is under review</h3><p>IT 311 · Request to avoid Friday afternoon · submitted Jul 28</p><Badge tone="warning">In review</Badge></div></Card>}
   </>;
 }

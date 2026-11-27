@@ -1,8 +1,18 @@
+"""Audit, import/export, and solver orchestration services."""
+
+from __future__ import annotations
+
+import csv
 import hashlib
+import io
 import json
 from typing import Any
 
-from app.core.exceptions import NotImplementedDomainError
+import psycopg
+
+from app.core.crypto import AES256GCMCipher
+from app.core.security import AuthenticatedPrincipal
+from app.services.db_helpers import record_audit_event
 
 
 class AuditService:
@@ -13,12 +23,36 @@ class AuditService:
         canonical = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
         return hashlib.sha256(canonical).hexdigest()
 
-    def record_event(self, **_kwargs: Any) -> None:
-        raise NotImplementedDomainError("Audit event persistence")
+    def record_event(
+        self,
+        cur: psycopg.Cursor[dict[str, Any]],
+        cipher: AES256GCMCipher,
+        principal: AuthenticatedPrincipal | None,
+        *,
+        term_id: int | None,
+        action: str,
+        resource_type: str,
+        resource_id: str | int,
+        category: str,
+        description: str,
+        outcome: str = "Success",
+    ) -> int:
+        return record_audit_event(
+            cur,
+            cipher,
+            principal,
+            term_id=term_id,
+            action=action,
+            resource_type=resource_type,
+            resource_id=resource_id,
+            category=category,
+            description=description,
+            outcome=outcome,
+        )
 
 
 class ImportExportService:
-    """Untrusted workbook preview/commit and deterministic XLSX/CSV exports (PRD FR-07, §17)."""
+    """Untrusted workbook preview/commit and deterministic CSV/XLSX exports (PRD FR-07, §17)."""
 
     DANGEROUS_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
 
@@ -29,21 +63,11 @@ class ImportExportService:
             return f"'{value}"
         return value
 
-    def preview_import(self, **_kwargs: Any) -> dict[str, Any]:
-        raise NotImplementedDomainError("Workbook import preview")
-
-    def commit_import(self, **_kwargs: Any) -> dict[str, Any]:
-        raise NotImplementedDomainError("Atomic workbook import commit")
-
-    def export_schedule_xlsx(self, **_kwargs: Any) -> bytes:
-        raise NotImplementedDomainError("Deterministic XLSX schedule export")
-
-
-class SolverOrchestratorService:
-    """Enqueues durable solver runs, manages cancellation, and validates candidates (PRD §11)."""
-
-    def submit_run(self, **_kwargs: Any) -> dict[str, Any]:
-        raise NotImplementedDomainError("Durable solver run dispatch")
-
-    def cancel_run(self, **_kwargs: Any) -> dict[str, Any]:
-        raise NotImplementedDomainError("Solver run cancellation")
+    @classmethod
+    def build_csv_bytes(cls, headers: list[str], rows: list[list[Any]]) -> bytes:
+        buf = io.StringIO()
+        writer = csv.writer(buf)
+        writer.writerow([cls.sanitize_spreadsheet_cell(str(h)) for h in headers])
+        for row in rows:
+            writer.writerow([cls.sanitize_spreadsheet_cell(str(v)) for v in row])
+        return buf.getvalue().encode("utf-8")

@@ -1,30 +1,322 @@
 from fastapi import APIRouter
 
-from app.core.exceptions import NotImplementedDomainError
+from app.api.deps import CipherDep, CurrentPrincipalDep, DbDep
+from app.core.exceptions import NotFoundError
 from app.schemas.common import MessageResponse
 from app.schemas.resources import FacultyCreate, FacultyPreferenceUpdate, FacultyRead
+from app.services.db_helpers import (
+    DAY_NAMES,
+    decrypt_row,
+    encrypt_row,
+    get_active_term_id,
+    get_latest_version_row,
+    next_id,
+    record_audit_event,
+)
 
 router = APIRouter(prefix="/faculty", tags=["Faculty & Qualifications"])
 
 
-@router.get("", response_model=list[FacultyRead], summary="List faculty members")
-def list_faculty() -> list[FacultyRead]:
-    raise NotImplementedDomainError("GET /api/v1/faculty")
+@router.get("", response_model=list[FacultyRead], summary="List faculty members with decrypted loads and preferences")
+def list_faculty(
+    _principal: CurrentPrincipalDep,
+    conn: DbDep,
+    cipher: CipherDep,
+) -> list[FacultyRead]:
+    with conn.cursor() as cur:
+        term_id = get_active_term_id(cur)
+        version_row = get_latest_version_row(cur, term_id)
+        version_id = int(version_row["id"]) if version_row else None
+
+        cur.execute("SELECT id, encrypted_payload FROM departments;")
+        depts = {
+            int(r["id"]): decrypt_row(cipher, "departments", int(r["id"]), r["encrypted_payload"])
+            for r in cur.fetchall()
+        }
+        cur.execute("SELECT id, encrypted_payload FROM courses;")
+        courses = {
+            int(r["id"]): decrypt_row(cipher, "courses", int(r["id"]), r["encrypted_payload"])
+            for r in cur.fetchall()
+        }
+
+        # Assigned units per faculty from active schedule version
+        assigned_units_map: dict[int, float] = {}
+        if version_id is not None:
+            cur.execute(
+                """
+                SELECT se.faculty_id, o.course_id
+                FROM schedule_events se
+                LEFT JOIN offerings o ON o.id = se.offering_id
+                WHERE se.version_id = %s AND se.is_unassigned = FALSE AND se.faculty_id IS NOT NULL;
+                """,
+                (version_id,),
+            )
+            for ev in cur.fetchall():
+                fid = int(ev["faculty_id"])
+                cid = int(ev["course_id"]) if ev.get("course_id") is not None else None
+                units = float(courses.get(cid, {}).get("units", 3.0)) if cid else 3.0
+                assigned_units_map[fid] = assigned_units_map.get(fid, 0.0) + units
+
+        # Qualifications per faculty
+        cur.execute("SELECT faculty_id, course_id FROM faculty_qualifications ORDER BY course_id ASC;")
+        quals_map: dict[int, list[int]] = {}
+        for q in cur.fetchall():
+            quals_map.setdefault(int(q["faculty_id"]), []).append(int(q["course_id"]))
+
+        # Preferences per faculty for active term
+        cur.execute(
+            "SELECT id, faculty_id, encrypted_payload FROM faculty_preferences WHERE term_id = %s;",
+            (term_id,),
+        )
+        prefs_map: dict[int, dict[str, object]] = {}
+        for p in cur.fetchall():
+            prefs_map[int(p["faculty_id"])] = decrypt_row(
+                cipher, "faculty_preferences", int(p["id"]), p["encrypted_payload"]
+            )
+
+        cur.execute(
+            """
+            SELECT id, department_id, employment_status, availability_status, encrypted_payload
+            FROM faculty
+            ORDER BY id ASC;
+            """
+        )
+        rows = cur.fetchall()
+
+    results: list[FacultyRead] = []
+    for row in rows:
+        fid = int(row["id"])
+        data = decrypt_row(cipher, "faculty", fid, row["encrypted_payload"])
+        dept = depts.get(int(row["department_id"]), {})
+        qual_ids = quals_map.get(fid, [])
+        qual_codes = [str(courses[cid]["code"]) for cid in qual_ids if cid in courses]
+
+        pref = prefs_map.get(fid, {})
+        ranked = pref.get("ranked_slot_preferences") or []
+        unavail = pref.get("hard_unavailable_slots") or []
+        available_keys = [
+            f"{DAY_NAMES[int(s['day_index']) % 7]}-{s['start_time']}"
+            for s in ranked
+            if isinstance(s, dict) and s.get("level", "Preferred") in ("Preferred", "Available")
+        ]
+        unavailable_keys = [
+            f"{DAY_NAMES[int(s['day_index']) % 7]}-{s['start_time']}"
+            for s in unavail
+            if isinstance(s, dict)
+        ]
+        avail_pct = max(50, min(100, round(((35 - len(unavailable_keys)) / 35.0) * 100)))
+
+        results.append(
+            FacultyRead(
+                id=fid,
+                department_id=int(row["department_id"]),
+                department_name=str(dept.get("name") or dept.get("code", "")),
+                full_name=str(data["full_name"]),
+                initials=str(data.get("initials", "FA")),
+                employment_status=row["employment_status"],
+                availability_status=row["availability_status"],
+                max_units=float(data.get("max_units", 18.0)),
+                deloading_units=float(data.get("deloading_units", 0.0)),
+                specialization=data.get("specialization"),
+                max_consecutive_hours=int(data.get("max_consecutive_hours", 4)),
+                assigned_units=round(assigned_units_map.get(fid, 0.0), 1),
+                availability_percent=avail_pct,
+                qualified_course_ids=qual_ids,
+                qualified_course_codes=qual_codes,
+                available_slot_keys=available_keys,
+                unavailable_slot_keys=unavailable_keys,
+            )
+        )
+    return results
 
 
 @router.post("", response_model=FacultyRead, summary="Create faculty member (encrypted at rest)")
-def create_faculty(payload: FacultyCreate) -> FacultyRead:
-    _ = payload
-    raise NotImplementedDomainError("POST /api/v1/faculty")
+def create_faculty(
+    payload: FacultyCreate,
+    principal: CurrentPrincipalDep,
+    conn: DbDep,
+    cipher: CipherDep,
+) -> FacultyRead:
+    with conn.cursor() as cur:
+        term_id = get_active_term_id(cur)
+        fid = next_id(cur, "faculty")
+        emp_code = f"EMP-{fid:03d}"
+        emp_idx = cipher.blind_index(emp_code, purpose="faculty.employee_code")
+        key_id, blob = encrypt_row(
+            cipher,
+            "faculty",
+            fid,
+            {
+                "employee_code": emp_code,
+                "full_name": payload.full_name,
+                "initials": payload.initials.upper(),
+                "max_units": payload.max_units,
+                "deloading_units": payload.deloading_units,
+                "specialization": payload.specialization,
+                "max_consecutive_hours": payload.max_consecutive_hours,
+            },
+        )
+        cur.execute(
+            """
+            INSERT INTO faculty (
+                id, department_id, employee_code_blind_idx,
+                employment_status, availability_status, encryption_key_id, encrypted_payload
+            )
+            VALUES (%s, %s, %s, %s, 'Available', %s, %s);
+            """,
+            (fid, payload.department_id, emp_idx, payload.employment_status, key_id, blob),
+        )
+        cur.execute("SELECT encrypted_payload FROM departments WHERE id = %s;", (payload.department_id,))
+        d_row = cur.fetchone()
+        dept_name = (
+            str(decrypt_row(cipher, "departments", payload.department_id, d_row["encrypted_payload"]).get("name", ""))
+            if d_row
+            else ""
+        )
+        record_audit_event(
+            cur,
+            cipher,
+            principal,
+            term_id=term_id,
+            action="CREATE_FACULTY",
+            resource_type="faculty",
+            resource_id=fid,
+            category="Faculty",
+            description=f"Added faculty member {payload.full_name} ({emp_code})",
+        )
+    return FacultyRead(
+        id=fid,
+        **payload.model_dump(),
+        department_name=dept_name,
+        availability_status="Available",
+        assigned_units=0.0,
+        availability_percent=100,
+        qualified_course_ids=[],
+        qualified_course_codes=[],
+        available_slot_keys=[],
+        unavailable_slot_keys=[],
+    )
 
 
 @router.put("/{faculty_id}/qualifications", response_model=MessageResponse, summary="Update course-faculty qualification matrix")
-def update_qualifications(faculty_id: int, course_ids: list[int]) -> MessageResponse:
-    _ = (faculty_id, course_ids)
-    raise NotImplementedDomainError("PUT /api/v1/faculty/{faculty_id}/qualifications")
+def update_qualifications(
+    faculty_id: int,
+    course_ids: list[int],
+    principal: CurrentPrincipalDep,
+    conn: DbDep,
+    cipher: CipherDep,
+) -> MessageResponse:
+    with conn.cursor() as cur:
+        cur.execute("SELECT id, encrypted_payload FROM faculty WHERE id = %s;", (faculty_id,))
+        fac = cur.fetchone()
+        if fac is None:
+            raise NotFoundError(f"Faculty member {faculty_id} not found.")
+        fac_data = decrypt_row(cipher, "faculty", faculty_id, fac["encrypted_payload"])
+
+        cur.execute("DELETE FROM faculty_qualifications WHERE faculty_id = %s;", (faculty_id,))
+        for cid in sorted(set(course_ids)):
+            cur.execute(
+                """
+                INSERT INTO faculty_qualifications (faculty_id, course_id, proficiency_level)
+                VALUES (%s, %s, 5)
+                ON CONFLICT (faculty_id, course_id) DO NOTHING;
+                """,
+                (faculty_id, cid),
+            )
+        record_audit_event(
+            cur,
+            cipher,
+            principal,
+            term_id=get_active_term_id(cur),
+            action="UPDATE_QUALIFICATIONS",
+            resource_type="faculty",
+            resource_id=faculty_id,
+            category="Faculty",
+            description=f"Updated qualified courses for {fac_data.get('full_name', faculty_id)} ({len(set(course_ids))} courses)",
+        )
+    return MessageResponse(message="Faculty qualifications updated.", scaffold=False)
 
 
 @router.put("/{faculty_id}/preferences", response_model=MessageResponse, summary="Update faculty hard unavailability and ranked preferences")
-def update_faculty_preferences(faculty_id: int, payload: FacultyPreferenceUpdate) -> MessageResponse:
-    _ = (faculty_id, payload)
-    raise NotImplementedDomainError("PUT /api/v1/faculty/{faculty_id}/preferences")
+def update_faculty_preferences(
+    faculty_id: int,
+    payload: FacultyPreferenceUpdate,
+    principal: CurrentPrincipalDep,
+    conn: DbDep,
+    cipher: CipherDep,
+) -> MessageResponse:
+    with conn.cursor() as cur:
+        cur.execute("SELECT id, encrypted_payload FROM faculty WHERE id = %s;", (faculty_id,))
+        fac = cur.fetchone()
+        if fac is None:
+            raise NotFoundError(f"Faculty member {faculty_id} not found.")
+        fac_data = decrypt_row(cipher, "faculty", faculty_id, fac["encrypted_payload"])
+
+        term_id = payload.term_id or get_active_term_id(cur)
+        hard_unavail = [
+            {"day_index": s.day_index, "start_time": s.start_time}
+            for s in payload.slots
+            if s.level == "Unavailable"
+        ]
+        ranked_prefs = [
+            {
+                "day_index": s.day_index,
+                "start_time": s.start_time,
+                "level": s.level,
+                "rank": s.rank or (idx + 1),
+            }
+            for idx, s in enumerate(payload.slots)
+            if s.level != "Unavailable"
+        ]
+        enc_data = {
+            "hard_unavailable_slots": hard_unavail,
+            "ranked_slot_preferences": ranked_prefs,
+            "days_off": payload.days_off,
+            "preferred_course_ids": payload.preferred_course_ids,
+            "comments": payload.comments or "",
+        }
+
+        cur.execute(
+            "SELECT id FROM faculty_preferences WHERE term_id = %s AND faculty_id = %s;",
+            (term_id, faculty_id),
+        )
+        existing = cur.fetchone()
+        if existing:
+            pid = int(existing["id"])
+            key_id, blob = encrypt_row(cipher, "faculty_preferences", pid, enc_data)
+            cur.execute(
+                """
+                UPDATE faculty_preferences
+                SET submission_status = 'Submitted',
+                    encryption_key_id = %s,
+                    encrypted_payload = %s,
+                    updated_at = NOW()
+                WHERE id = %s;
+                """,
+                (key_id, blob, pid),
+            )
+        else:
+            pid = next_id(cur, "faculty_preferences")
+            key_id, blob = encrypt_row(cipher, "faculty_preferences", pid, enc_data)
+            cur.execute(
+                """
+                INSERT INTO faculty_preferences (
+                    id, term_id, faculty_id, submission_status, encryption_key_id, encrypted_payload
+                )
+                VALUES (%s, %s, %s, 'Submitted', %s, %s);
+                """,
+                (pid, term_id, faculty_id, key_id, blob),
+            )
+
+        record_audit_event(
+            cur,
+            cipher,
+            principal,
+            term_id=term_id,
+            action="UPDATE_PREFERENCES",
+            resource_type="faculty_preferences",
+            resource_id=pid,
+            category="Faculty",
+            description=f"Saved encrypted availability preferences for {fac_data.get('full_name', faculty_id)}",
+        )
+    return MessageResponse(message="Faculty availability preferences saved.", scaffold=False)

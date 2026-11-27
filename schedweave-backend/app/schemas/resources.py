@@ -19,8 +19,14 @@ class FacultyCreate(BaseModel):
 
 class FacultyRead(FacultyCreate):
     id: int
+    department_name: str = ""
     availability_status: Literal["Available", "Limited", "Unavailable"]
+    assigned_units: float = 0.0
+    availability_percent: int = 100
     qualified_course_ids: list[int] = Field(default_factory=list)
+    qualified_course_codes: list[str] = Field(default_factory=list)
+    available_slot_keys: list[str] = Field(default_factory=list)
+    unavailable_slot_keys: list[str] = Field(default_factory=list)
 
 
 class SlotPreference(BaseModel):
@@ -31,7 +37,7 @@ class SlotPreference(BaseModel):
 
 
 class FacultyPreferenceUpdate(BaseModel):
-    term_id: int
+    term_id: int | None = None
     slots: list[SlotPreference] = Field(default_factory=list)
     days_off: list[int] = Field(default_factory=list)
     preferred_course_ids: list[int] = Field(default_factory=list)
@@ -40,8 +46,9 @@ class FacultyPreferenceUpdate(BaseModel):
 
 
 class FacultyChangeRequestCreate(BaseModel):
-    term_id: int
+    term_id: int | None = None
     request_type: str
+    course_code: str | None = None
     target_event_id: int | None = None
     reason: str
 
@@ -58,11 +65,14 @@ class RoomCreate(BaseModel):
 class RoomRead(RoomCreate):
     id: int
     is_active: bool
+    utilization_percent: int = 0
+    closure_count: int = 0
+    demand_status: str = "Available"
 
 
 class RoomClosureCreate(BaseModel):
-    term_id: int
-    room_id: int
+    term_id: int | None = None
+    room_id: int | None = None
     reason_kind: Literal["Closure", "Maintenance", "InstitutionalEvent"] = "Closure"
     day_index: int | None = Field(default=None, ge=0, le=6)
     start_time: str | None = None
@@ -82,9 +92,10 @@ class PolicyRuleSchema(BaseModel):
 
 
 class PolicyCreate(BaseModel):
-    term_id: int
+    term_id: int | None = None
     version_tag: str
     description: str | None = None
+    preset_name: str = "Balanced Campus Default"
     rules: list[PolicyRuleSchema] = Field(default_factory=list)
 
 
@@ -92,3 +103,6 @@ class PolicyRead(PolicyCreate):
     id: int
     policy_hash: str
     status: Literal["Draft", "Approved", "Archived"]
+    effective_date: str | None = None
+    approved_at: str | None = None
+    approval_notes: str | None = None

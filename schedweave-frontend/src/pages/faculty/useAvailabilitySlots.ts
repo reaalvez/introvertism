@@ -1,8 +1,13 @@
-import { useState } from "react";
-import { INITIAL_AVAILABILITY_SLOTS } from "@/data/facultyData";
+import { useEffect, useState } from "react";
 
-export function useAvailabilitySlots() {
-  const [slots, setSlots] = useState(() => new Set(INITIAL_AVAILABILITY_SLOTS));
+export function useAvailabilitySlots(initialSlotKeys: readonly string[]) {
+  const [slots, setSlots] = useState<Set<string>>(() => new Set(initialSlotKeys));
+  const serialized = initialSlotKeys.join("|");
+
+  useEffect(() => {
+    setSlots(new Set(initialSlotKeys));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [serialized]);
 
   const toggleSlot = (slotKey: string) => {
     setSlots((prev) => {

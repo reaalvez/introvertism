@@ -1,15 +1,21 @@
 import { Search } from "lucide-react";
+import type { ApiFaculty } from "@/api/resources";
 import { Card } from "@/components/ui/Card";
-import { faculty } from "@/data/mockData";
 import { cn } from "@/utils/cn";
 
 type FacultyListCardProps = {
-  selectedIndex: number;
-  onSelect: (index: number) => void;
+  members: readonly ApiFaculty[];
+  selectedId: number | null;
+  searchQuery: string;
+  onSearchChange: (value: string) => void;
+  onSelect: (id: number) => void;
 };
 
 export function FacultyListCard({
-  selectedIndex,
+  members,
+  selectedId,
+  searchQuery,
+  onSearchChange,
   onSelect,
 }: FacultyListCardProps) {
   return (
@@ -17,24 +23,29 @@ export function FacultyListCard({
       <div className="toolbar">
         <div className="search">
           <Search size={16} />
-          <input placeholder="Search faculty..." />
+          <input
+            placeholder="Search faculty..."
+            value={searchQuery}
+            onChange={(e) => onSearchChange(e.target.value)}
+          />
         </div>
       </div>
       <div className="faculty-list">
-        {faculty.map((member, index) => (
+        {members.map((member) => (
           <button
-            key={member.name}
-            onClick={() => onSelect(index)}
-            className={cn("faculty-item", selectedIndex === index && "active")}
+            type="button"
+            key={member.id}
+            onClick={() => onSelect(member.id)}
+            className={cn("faculty-item", selectedId === member.id && "active")}
           >
             <span className="avatar">{member.initials}</span>
             <span>
-              <strong>{member.name}</strong>
-              <small>{member.department}</small>
+              <strong>{member.full_name}</strong>
+              <small>{member.department_name}</small>
             </span>
             <span className="load">
               <strong>
-                {member.load}/{member.max}
+                {member.assigned_units}/{member.max_units}
               </strong>
               <small>units</small>
             </span>

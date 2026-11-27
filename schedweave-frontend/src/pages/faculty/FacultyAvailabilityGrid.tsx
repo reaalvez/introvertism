@@ -1,32 +1,38 @@
 import { Fragment } from "react";
 import { Check } from "lucide-react";
-import { days, times } from "@/data/mockData";
+import { TEACHING_TIME_SLOTS, WEEKDAYS } from "@/config/calendar";
 
 type FacultyAvailabilityGridProps = {
   slots: ReadonlySet<string>;
+  unavailableSlots: ReadonlySet<string>;
   onToggleSlot: (slotKey: string) => void;
 };
 
 export function FacultyAvailabilityGrid({
   slots,
+  unavailableSlots,
   onToggleSlot,
 }: FacultyAvailabilityGridProps) {
   return (
     <div className="availability-grid">
       <div />
-      {days.map((day) => (
+      {WEEKDAYS.map((day) => (
         <strong key={day}>{day.slice(0, 3)}</strong>
       ))}
-      {times.slice(0, 7).map((time) => (
+      {TEACHING_TIME_SLOTS.slice(0, 7).map((time) => (
         <Fragment key={time}>
           <span>{time}</span>
-          {days.map((day) => {
+          {WEEKDAYS.map((day) => {
             const slotKey = `${day}-${time}`;
             const isAvailable = slots.has(slotKey);
+            const isUnavailable = !isAvailable && unavailableSlots.has(slotKey);
             return (
               <button
+                type="button"
                 aria-label={`${day} ${time}`}
-                className={isAvailable ? "available" : ""}
+                className={
+                  isAvailable ? "available" : isUnavailable ? "unavailable" : ""
+                }
                 onClick={() => onToggleSlot(slotKey)}
                 key={slotKey}
               >

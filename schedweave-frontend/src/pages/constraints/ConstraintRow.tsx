@@ -1,34 +1,33 @@
 import { LockKeyhole } from "lucide-react";
+import type { ApiPolicyRule } from "@/api/resources";
 import { Badge } from "@/components/ui/Badge";
-import type { constraints } from "@/data/mockData";
 import { cn } from "@/utils/cn";
 
-type ConstraintItem = (typeof constraints)[number];
-
 type ConstraintRowProps = {
-  constraint: ConstraintItem;
+  rule: ApiPolicyRule;
   weight: number | undefined;
   onWeightChange: (code: string, weight: number) => void;
 };
 
 export function ConstraintRow({
-  constraint,
+  rule,
   weight,
   onWeightChange,
 }: ConstraintRowProps) {
-  const isHard = constraint.type === "Hard";
+  const isHard = rule.severity === "Hard";
+  const resolvedWeight = weight ?? rule.weight ?? 50;
 
   return (
     <div className="constraint-row">
-      <span className={cn("rule-code", constraint.type.toLowerCase())}>
-        {constraint.code}
+      <span className={cn("rule-code", rule.severity.toLowerCase())}>
+        {rule.rule_key}
       </span>
       <div>
-        <strong>{constraint.name}</strong>
-        <p>{constraint.detail}</p>
-        <small>Scope: {constraint.scope}</small>
+        <strong>{rule.human_name}</strong>
+        <p>{rule.detail}</p>
+        <small>Scope: {rule.scope}</small>
       </div>
-      <Badge tone={isHard ? "danger" : "blue"}>{constraint.type}</Badge>
+      <Badge tone={isHard ? "danger" : "blue"}>{rule.severity}</Badge>
       {isHard ? (
         <span className="locked">
           <LockKeyhole size={14} /> Protected
@@ -36,16 +35,16 @@ export function ConstraintRow({
       ) : (
         <div className="weight">
           <span>
-            Weight <strong>{weight}</strong>
+            Weight <strong>{resolvedWeight}</strong>
           </span>
           <input
-            aria-label={`${constraint.name} weight`}
+            aria-label={`${rule.human_name} weight`}
             type="range"
             min="0"
             max="100"
-            value={weight}
+            value={resolvedWeight}
             onChange={(e) =>
-              onWeightChange(constraint.code, Number(e.target.value))
+              onWeightChange(rule.rule_key, Number(e.target.value))
             }
           />
         </div>

@@ -1,32 +1,57 @@
-import { ArrowRight } from "lucide-react";
+import type { ApiPolicy } from "@/api/resources";
 import { Badge } from "@/components/ui/Badge";
 import { Card } from "@/components/ui/Card";
+import { Select } from "@/components/ui/Select";
 
-export function ConstraintOverviewCards() {
+type ConstraintOverviewCardsProps = {
+  policy: ApiPolicy | null;
+  policies: readonly ApiPolicy[];
+  onSelectPolicy: (policyId: number) => void;
+};
+
+export function ConstraintOverviewCards({
+  policy,
+  policies,
+  onSelectPolicy,
+}: ConstraintOverviewCardsProps) {
+  const hardCount =
+    policy?.rules.filter((r) => r.severity === "Hard").length ?? 0;
+  const softCount =
+    policy?.rules.filter((r) => r.severity === "Soft").length ?? 0;
+
   return (
     <div className="constraint-top">
       <Card>
         <small>ACTIVE PROFILE</small>
-        <h2>Balanced academic quality</h2>
+        <h2>{policy?.preset_name ?? "Loading policy…"}</h2>
         <p>
-          Prioritizes preference satisfaction and fairness while minimizing
-          student and faculty gaps.
+          {policy?.description ??
+            "Encrypted scheduling rules and soft-objective weights stored in PostgreSQL."}
         </p>
         <div>
-          <Badge tone="blue">6 hard rules</Badge>
-          <Badge tone="violet">8 soft rules</Badge>
+          <Badge tone="blue">{hardCount} hard rules</Badge>
+          <Badge tone="violet">{softCount} soft rules</Badge>
         </div>
       </Card>
       <Card>
         <small>POLICY SNAPSHOT</small>
-        <h2>Immutable per solver run</h2>
+        <h2>{policy ? `${policy.version_tag} (${policy.policy_hash.slice(0, 10)}…)` : "Loading…"}</h2>
         <p>
-          Every generation run stores this exact policy version, values,
-          approval, and effective date.
+          Every solver run binds cryptographically to this policy version and SHA-256 hash.
         </p>
-        <button className="text-action">
-          View version history <ArrowRight size={14} />
-        </button>
+        {policies.length > 0 && (
+          <Select
+            label="Version history"
+            value={String(policy?.id ?? "")}
+            onChange={(val) => onSelectPolicy(Number(val))}
+          >
+            {policies.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.version_tag} · {p.status}
+              </option>
+            ))}
+          </Select>
+        )}
       </Card>
     </div>
   );

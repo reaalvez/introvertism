@@ -1,8 +1,12 @@
+import type { ApiProgram } from "@/api/catalog";
 import { Badge } from "@/components/ui/Badge";
 import { DataTable } from "@/components/ui/DataTable";
-import { CATALOG_PROGRAMS } from "@/data/catalogData";
 
-export function ProgramsTable() {
+type ProgramsTableProps = {
+  programs: readonly ApiProgram[];
+};
+
+export function ProgramsTable({ programs }: ProgramsTableProps) {
   return (
     <DataTable
       headers={[
@@ -13,13 +17,23 @@ export function ProgramsTable() {
         "Sections",
         "Readiness",
       ]}
-      rows={CATALOG_PROGRAMS.map((program) => [
+      rows={programs.map((program) => [
         program.name,
         program.code,
-        program.department,
-        program.offerings,
-        program.sections,
-        <Badge tone={program.readinessTone}>{program.readinessLabel}</Badge>,
+        program.department_name,
+        String(program.offerings_count),
+        String(program.sections_count),
+        <Badge
+          tone={
+            program.readiness_status === "Ready"
+              ? "success"
+              : program.readiness_status === "Review"
+                ? "warning"
+                : "neutral"
+          }
+        >
+          {program.readiness_status}
+        </Badge>,
       ])}
     />
   );

@@ -1,27 +1,42 @@
-import { Search, SlidersHorizontal } from "lucide-react";
-import { Button } from "@/components/ui/Button";
+import { Search } from "lucide-react";
 import { Select } from "@/components/ui/Select";
-import type { CatalogTab } from "@/data/catalogData";
+import type { CatalogTab } from "@/config/calendar";
 
 type CatalogToolbarProps = {
   activeTab: CatalogTab;
+  searchQuery: string;
+  onSearchChange: (value: string) => void;
+  programFilter: string;
+  onProgramFilterChange: (value: string) => void;
+  programCodes: readonly string[];
 };
 
-export function CatalogToolbar({ activeTab }: CatalogToolbarProps) {
+export function CatalogToolbar({
+  activeTab,
+  searchQuery,
+  onSearchChange,
+  programFilter,
+  onProgramFilterChange,
+  programCodes,
+}: CatalogToolbarProps) {
   return (
     <div className="toolbar">
       <div className="search">
         <Search size={16} />
-        <input placeholder={`Search ${activeTab.toLowerCase()}...`} />
+        <input
+          placeholder={`Search ${activeTab.toLowerCase()}...`}
+          value={searchQuery}
+          onChange={(e) => onSearchChange(e.target.value)}
+        />
       </div>
-      <Select>
-        <option>All programs</option>
-        <option>BSIT</option>
-        <option>BSCS</option>
+      <Select value={programFilter} onChange={onProgramFilterChange}>
+        <option value="All programs">All programs</option>
+        {programCodes.map((code) => (
+          <option key={code} value={code}>
+            {code}
+          </option>
+        ))}
       </Select>
-      <Button variant="secondary" icon={<SlidersHorizontal size={15} />}>
-        Filters
-      </Button>
     </div>
   );
 }

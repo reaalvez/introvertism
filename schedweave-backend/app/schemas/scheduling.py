@@ -83,6 +83,9 @@ class ScheduleEventRead(BaseModel):
     day_index: int | None = None
     start_time: str | None = None
     end_time: str | None = None
+    duration_slots: int = 3
+    lecture_hours: float | None = None
+    lab_hours: float | None = None
     is_pinned: bool = False
     is_unassigned: bool = False
     color: Literal["blue", "gold", "teal", "violet"] = "blue"

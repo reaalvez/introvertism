@@ -6,6 +6,17 @@ from pydantic import BaseModel, Field
 PreferenceLevel = Literal["Preferred", "Available", "Avoid", "Unavailable"]
 
 
+class CourseHoursOverride(BaseModel):
+    course_id: int
+    lecture_hours: float = Field(ge=0.0, le=9.0)
+    lab_hours: float = Field(ge=0.0, le=9.0)
+
+
+class FacultyCourseHoursUpdate(BaseModel):
+    max_consecutive_hours: int | None = Field(default=None, ge=1, le=12)
+    overrides: list[CourseHoursOverride] = Field(default_factory=list)
+
+
 class FacultyCreate(BaseModel):
     department_id: int
     full_name: str
@@ -14,7 +25,7 @@ class FacultyCreate(BaseModel):
     max_units: float = Field(default=18.0, ge=0.0)
     deloading_units: float = Field(default=0.0, ge=0.0)
     specialization: str | None = None
-    max_consecutive_hours: int = Field(default=4, ge=1, le=12)
+    max_consecutive_hours: int = Field(default=6, ge=1, le=12)
 
 
 class FacultyRead(FacultyCreate):
@@ -25,6 +36,7 @@ class FacultyRead(FacultyCreate):
     availability_percent: int = 100
     qualified_course_ids: list[int] = Field(default_factory=list)
     qualified_course_codes: list[str] = Field(default_factory=list)
+    course_hour_overrides: dict[int, dict[str, float]] = Field(default_factory=dict)
     available_slot_keys: list[str] = Field(default_factory=list)
     unavailable_slot_keys: list[str] = Field(default_factory=list)
 

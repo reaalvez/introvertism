@@ -78,9 +78,17 @@ class CourseCreate(BaseModel):
     code: str
     title: str
     units: float = Field(default=3.0, ge=0.0)
-    lecture_hours: float = Field(default=3.0, ge=0.0)
-    lab_hours: float = Field(default=0.0, ge=0.0)
+    lecture_hours: float = Field(default=3.0, ge=0.0, le=9.0)
+    lab_hours: float = Field(default=0.0, ge=0.0, le=9.0)
     required_room_type: str = "Lecture Room"
+
+
+class CourseUpdate(BaseModel):
+    title: str | None = None
+    units: float | None = Field(default=None, ge=0.0)
+    lecture_hours: float | None = Field(default=None, ge=0.0, le=9.0)
+    lab_hours: float | None = Field(default=None, ge=0.0, le=9.0)
+    required_room_type: str | None = None
 
 
 class CourseRead(CourseCreate):
@@ -108,7 +116,7 @@ class SectionRead(SectionCreate):
 class MeetingRequirementCreate(BaseModel):
     meeting_kind: Literal["Lecture", "Laboratory", "Combined"] = "Lecture"
     weekly_count: int = Field(default=1, ge=1, le=7)
-    duration_minutes: int = Field(default=60, ge=15, le=360)
+    duration_minutes: int = Field(default=60, ge=15, le=540)
     modality: Literal["Onsite", "Online", "Hybrid"] = "Onsite"
     required_room_type: str | None = None
     same_faculty_required: bool = True

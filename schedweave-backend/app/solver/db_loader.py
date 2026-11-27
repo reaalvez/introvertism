@@ -187,6 +187,19 @@ def load_term_instance(
                 elif lvl == "Avoid":
                     disutilities[key] = 8
 
+        raw_overrides = fdata.get("course_hour_overrides") or {}
+        parsed_overrides: dict[int, tuple[float, float]] = {}
+        if isinstance(raw_overrides, dict):
+            for k_cid, pair in raw_overrides.items():
+                try:
+                    cid_int = int(k_cid)
+                    if isinstance(pair, dict):
+                        lh = float(pair.get("lecture_hours", 0.0))
+                        labh = float(pair.get("lab_hours", 0.0))
+                        parsed_overrides[cid_int] = (max(0.0, lh), max(0.0, labh))
+                except (TypeError, ValueError):
+                    continue
+
         faculty_dtos.append(
             FacultyDTO(
                 faculty_id=fid,
@@ -198,11 +211,14 @@ def load_term_instance(
                 hard_unavailable_slots=frozenset(unavail),
                 slot_disutilities=disutilities,
                 full_name=str(fdata.get("full_name", f"Faculty #{fid}")),
+                max_consecutive_hours=max(1, min(12, int(fdata.get("max_consecutive_hours", 9)))),
+                course_hour_overrides=parsed_overrides,
             )
         )
         faculty_meta[fid] = {
             "full_name": str(fdata.get("full_name", f"Faculty #{fid}")),
             "initials": str(fdata.get("initials", "FA")),
+            "course_hour_overrides": parsed_overrides,
         }
 
     # Offerings & Meeting Requirements
@@ -228,8 +244,10 @@ def load_term_instance(
         course = courses.get(cid, {"code": f"CRS-{cid}", "title": "Course", "units": 3.0, "required_room_type": "Lecture Room"})
         section = sections.get(sid, {"name": f"SEC-{sid}", "expected_size": 35})
 
-        dur_min = int(row.get("duration_minutes") or 90)
-        dur_slots = max(1, min(4, round(dur_min / max(15, granularity))))
+        lec_h = float(course.get("lecture_hours", 0.0))
+        lab_h = float(course.get("lab_hours", 0.0))
+        dur_min = int(row.get("duration_minutes") or round((lec_h + lab_h) * 60) or 90)
+        dur_slots = max(1, min(18, round(dur_min / max(15, granularity))))
         req_room_type = str(course.get("required_room_type", "Lecture Room"))
         c_code = str(course.get("code", f"CRS-{cid}"))
         color = "gold" if c_code.startswith("GE") else COLOR_BY_ROOM_TYPE.get(req_room_type, "blue")
@@ -252,16 +270,22 @@ def load_term_instance(
                 course_code=c_code,
                 section_label=str(section.get("name", f"SEC-{sid}")),
                 meeting_kind=str(row.get("meeting_kind") or "Combined"),
+                default_lecture_hours=lec_h,
+                default_lab_hours=lab_h,
             )
         )
         meeting_meta[mrid] = {
             "offering_id": oid,
             "mr_id": row.get("mr_id"),
+            "course_id": cid,
             "course_code": c_code,
             "title": str(course.get("title", c_code)),
             "section": str(section.get("name", f"SEC-{sid}")),
             "color": color,
             "duration_slots": dur_slots,
+            "meeting_kind": str(row.get("meeting_kind") or "Combined"),
+            "default_lecture_hours": lec_h,
+            "default_lab_hours": lab_h,
         }
 
     computed_input_hash = input_hash or sha256_json(

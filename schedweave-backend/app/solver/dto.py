@@ -29,6 +29,8 @@ class MeetingRequirementDTO:
     course_code: str = ""
     section_label: str = ""
     meeting_kind: str = "Combined"
+    default_lecture_hours: float = 0.0
+    default_lab_hours: float = 0.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,6 +44,37 @@ class FacultyDTO:
     hard_unavailable_slots: frozenset[tuple[int, int]]
     slot_disutilities: dict[tuple[int, int], int] = field(default_factory=dict)
     full_name: str = ""
+    max_consecutive_hours: int = 9
+    # Optional per-course (lecture_hours, lab_hours) override keyed by course_id
+    course_hour_overrides: dict[int, tuple[float, float]] = field(default_factory=dict)
+
+
+def resolve_meeting_hours_and_slots(
+    meeting: MeetingRequirementDTO,
+    faculty: FacultyDTO | None,
+    slot_granularity_minutes: int = 30,
+) -> tuple[float, float, int]:
+    """Resolve effective (lecture_hours, lab_hours, duration_slots) for a meeting + faculty pair.
+
+    Supports prof-specific LEC/LAB hour customization and long continuous blocks (up to 9 hours / 18 half-hour slots).
+    """
+    gran = max(15, slot_granularity_minutes)
+    override = faculty.course_hour_overrides.get(meeting.course_id) if faculty is not None else None
+    if override is not None:
+        lec_h, lab_h = max(0.0, float(override[0])), max(0.0, float(override[1]))
+        if meeting.meeting_kind == "Lecture":
+            total_h = lec_h if lec_h > 0 else (lec_h + lab_h)
+        elif meeting.meeting_kind == "Laboratory":
+            total_h = lab_h if lab_h > 0 else (lec_h + lab_h)
+        else:
+            total_h = lec_h + lab_h
+        if total_h > 0:
+            slots = max(1, min(18, round((total_h * 60.0) / gran)))
+            return (lec_h, lab_h, slots)
+
+    lec_h = max(0.0, float(meeting.default_lecture_hours))
+    lab_h = max(0.0, float(meeting.default_lab_hours))
+    return (lec_h, lab_h, max(1, min(18, meeting.duration_slots)))
 
 
 @dataclass(frozen=True, slots=True)

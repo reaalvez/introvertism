@@ -41,6 +41,42 @@ type RequestOptions = Omit<RequestInit, "body"> & {
   skipAuth?: boolean;
 };
 
+async function throwIfError(response: Response, text: string): Promise<void> {
+  if (response.ok) return;
+
+  if (response.status === 502 || response.status === 503 || response.status === 504) {
+    throw new ApiError(
+      "Backend API is unreachable (502 Bad Gateway). Start FastAPI on port 8000 (`npm run dev:backend`).",
+      response.status,
+      "BAD_GATEWAY",
+    );
+  }
+
+  let parsed: unknown = null;
+  if (text) {
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      parsed = null;
+    }
+  }
+
+  const errObj =
+    parsed && typeof parsed === "object" && "error" in parsed
+      ? (parsed as { error?: { code?: string; message?: string } }).error
+      : undefined;
+  const detail =
+    parsed && typeof parsed === "object" && "detail" in parsed
+      ? String((parsed as { detail?: unknown }).detail)
+      : undefined;
+
+  throw new ApiError(
+    errObj?.message || detail || `Request failed (${response.status})`,
+    response.status,
+    errObj?.code || "HTTP_ERROR",
+  );
+}
+
 export async function apiRequest<T>(
   path: string,
   options: RequestOptions = {},
@@ -48,7 +84,8 @@ export async function apiRequest<T>(
   const { body, skipAuth = false, headers: customHeaders, ...rest } = options;
   const headers = new Headers(customHeaders);
 
-  if (body !== undefined && !headers.has("Content-Type")) {
+  const isFormData = typeof FormData !== "undefined" && body instanceof FormData;
+  if (body !== undefined && !isFormData && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
 
@@ -65,7 +102,12 @@ export async function apiRequest<T>(
     response = await fetch(`${API_BASE_URL}${normalizedPath}`, {
       ...rest,
       headers,
-      body: body !== undefined ? JSON.stringify(body) : undefined,
+      body:
+        body === undefined
+          ? undefined
+          : isFormData
+            ? body
+            : JSON.stringify(body),
     });
   } catch {
     throw new ApiError(
@@ -76,39 +118,40 @@ export async function apiRequest<T>(
   }
 
   const text = await response.text();
-  let parsed: unknown = null;
-  if (text) {
-    try {
-      parsed = JSON.parse(text);
-    } catch {
-      parsed = null;
-    }
-  }
+  await throwIfError(response, text);
 
+  if (!text) {
+    return undefined as T;
+  }
+  return JSON.parse(text) as T;
+}
+
+export async function apiDownloadFile(
+  path: string,
+  fallbackFilename: string,
+): Promise<void> {
+  const headers = new Headers();
+  const token = getStoredToken();
+  if (token) {
+    headers.set("Authorization", `Bearer ${token}`);
+  }
+  const normalizedPath = path.startsWith("/api/v1")
+    ? path
+    : `${API_BASE_URL}${path.startsWith("/") ? path : `/${path}`}`;
+
+  const response = await fetch(normalizedPath, { headers });
   if (!response.ok) {
-    if (response.status === 502 || response.status === 503 || response.status === 504) {
-      throw new ApiError(
-        "Backend API is unreachable (502 Bad Gateway). Start FastAPI on port 8000 (`npm run dev:backend`).",
-        response.status,
-        "BAD_GATEWAY",
-      );
-    }
-
-    const errObj =
-      parsed && typeof parsed === "object" && "error" in parsed
-        ? (parsed as { error?: { code?: string; message?: string } }).error
-        : undefined;
-    const detail =
-      parsed && typeof parsed === "object" && "detail" in parsed
-        ? String((parsed as { detail?: unknown }).detail)
-        : undefined;
-
-    throw new ApiError(
-      errObj?.message || detail || `Request failed (${response.status})`,
-      response.status,
-      errObj?.code || "HTTP_ERROR",
-    );
+    const text = await response.text();
+    await throwIfError(response, text);
   }
 
-  return parsed as T;
+  const blob = await response.blob();
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = fallbackFilename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
 }

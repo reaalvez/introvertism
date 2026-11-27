@@ -137,3 +137,31 @@ export function approvePolicy(policyId: number): Promise<{ message: string }> {
     method: "POST",
   });
 }
+
+export type ApiAdminChangeRequest = {
+  id: number;
+  faculty_id: number;
+  faculty_name: string;
+  faculty_initials: string;
+  status: "Pending" | "Approved" | "Rejected";
+  request_type: string;
+  course_code: string;
+  reason: string;
+  review_notes: string;
+  created_at: string;
+};
+
+export function fetchAdminChangeRequests(): Promise<ApiAdminChangeRequest[]> {
+  return apiRequest<ApiAdminChangeRequest[]>("/faculty/requests");
+}
+
+export function reviewChangeRequest(
+  requestId: number,
+  status: "Approved" | "Rejected",
+  reviewNotes?: string,
+): Promise<{ message: string }> {
+  return apiRequest<{ message: string }>(`/faculty/requests/${requestId}/review`, {
+    method: "POST",
+    body: { status, review_notes: reviewNotes },
+  });
+}

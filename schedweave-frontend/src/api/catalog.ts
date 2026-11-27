@@ -57,6 +57,23 @@ export type ApiImportPreview = {
   row_errors: Record<string, unknown>[];
 };
 
+export type ApiOffering = {
+  id: number;
+  term_id: number;
+  course_id: number;
+  section_id: number;
+  course_code: string;
+  section_name: string;
+  modality: "Onsite" | "Online" | "Hybrid";
+  is_mandatory: boolean;
+  meetings: {
+    meeting_kind: "Lecture" | "Laboratory" | "Combined";
+    weekly_count: number;
+    duration_minutes: number;
+    modality: "Onsite" | "Online" | "Hybrid";
+  }[];
+};
+
 export function fetchDepartments(): Promise<ApiDepartment[]> {
   return apiRequest<ApiDepartment[]>("/catalog/departments");
 }
@@ -103,6 +120,26 @@ export function createSection(payload: {
   expected_size: number;
 }): Promise<ApiSection> {
   return apiRequest<ApiSection>("/catalog/sections", { method: "POST", body: payload });
+}
+
+export function fetchOfferings(): Promise<ApiOffering[]> {
+  return apiRequest<ApiOffering[]>("/catalog/offerings");
+}
+
+export function createOffering(payload: {
+  term_id: number;
+  course_id: number;
+  section_id: number;
+  modality: "Onsite" | "Online" | "Hybrid";
+  is_mandatory?: boolean;
+  meetings: {
+    meeting_kind: "Lecture" | "Laboratory" | "Combined";
+    weekly_count: number;
+    duration_minutes: number;
+    modality: "Onsite" | "Online" | "Hybrid";
+  }[];
+}): Promise<ApiOffering> {
+  return apiRequest<ApiOffering>("/catalog/offerings", { method: "POST", body: payload });
 }
 
 export function previewCsvImport(file: File): Promise<ApiImportPreview> {

@@ -3,16 +3,19 @@ import { Download, Plus, X } from "lucide-react";
 import {
   commitCsvImport,
   createCourse,
+  createOffering,
   createProgram,
   createSection,
   fetchCourses,
   fetchDepartments,
+  fetchOfferings,
   fetchPrograms,
   fetchSections,
   previewCsvImport,
   type ApiCourse,
   type ApiDepartment,
   type ApiImportPreview,
+  type ApiOffering,
   type ApiProgram,
   type ApiSection,
 } from "@/api/catalog";
@@ -26,6 +29,7 @@ import { CatalogPagination } from "@/pages/catalog/CatalogPagination";
 import { CatalogTabs } from "@/pages/catalog/CatalogTabs";
 import { CatalogToolbar } from "@/pages/catalog/CatalogToolbar";
 import { CoursesTable } from "@/pages/catalog/CoursesTable";
+import { OfferingsTable } from "@/pages/catalog/OfferingsTable";
 import { ProgramsTable } from "@/pages/catalog/ProgramsTable";
 import { SectionsTable } from "@/pages/catalog/SectionsTable";
 
@@ -34,6 +38,7 @@ export function CatalogPage() {
   const [programs, setPrograms] = useState<ApiProgram[]>([]);
   const [courses, setCourses] = useState<ApiCourse[]>([]);
   const [sections, setSections] = useState<ApiSection[]>([]);
+  const [offerings, setOfferings] = useState<ApiOffering[]>([]);
   const [departments, setDepartments] = useState<ApiDepartment[]>([]);
   const [activeTermId, setActiveTermId] = useState<number>(1);
   const [searchQuery, setSearchQuery] = useState("");
@@ -45,6 +50,11 @@ export function CatalogPage() {
   const [formTitle, setFormTitle] = useState("");
   const [formDeptId, setFormDeptId] = useState<string>("");
   const [formProgId, setFormProgId] = useState<string>("");
+  const [formCourseId, setFormCourseId] = useState<string>("");
+  const [formSectionId, setFormSectionId] = useState<string>("");
+  const [formModality, setFormModality] = useState<"Onsite" | "Online" | "Hybrid">("Onsite");
+  const [formMeetingKind, setFormMeetingKind] = useState<"Lecture" | "Laboratory" | "Combined">("Combined");
+  const [formDuration, setFormDuration] = useState(90);
   const [formUnits, setFormUnits] = useState(3);
   const [formLecHours, setFormLecHours] = useState(2);
   const [formLabHours, setFormLabHours] = useState(3);
@@ -58,25 +68,29 @@ export function CatalogPage() {
 
   const loadAll = useCallback(async () => {
     try {
-      const [progs, crses, secs, depts, terms] = await Promise.all([
+      const [progs, crses, secs, offs, depts, terms] = await Promise.all([
         fetchPrograms(),
         fetchCourses(),
         fetchSections(),
+        fetchOfferings(),
         fetchDepartments(),
         fetchTerms(),
       ]);
       setPrograms(progs);
       setCourses(crses);
       setSections(secs);
+      setOfferings(offs);
       setDepartments(depts);
       const active = terms.find((t) => t.is_active) ?? terms[0];
       if (active) setActiveTermId(active.id);
       if (depts[0] && !formDeptId) setFormDeptId(String(depts[0].id));
       if (progs[0] && !formProgId) setFormProgId(String(progs[0].id));
+      if (crses[0] && !formCourseId) setFormCourseId(String(crses[0].id));
+      if (secs[0] && !formSectionId) setFormSectionId(String(secs[0].id));
     } catch (err) {
       setStatusMessage(err instanceof Error ? err.message : "Failed to load catalog.");
     }
-  }, [formDeptId, formProgId]);
+  }, [formDeptId, formProgId, formCourseId, formSectionId]);
 
   useEffect(() => {
     void loadAll();
@@ -98,18 +112,26 @@ export function CatalogPage() {
       (!q || `${s.name} ${s.program_code}`.toLowerCase().includes(q)) &&
       (programFilter === "All programs" || s.program_code === programFilter),
   );
+  const filteredOfferings = offerings.filter(
+    (o) =>
+      (!q || `${o.course_code} ${o.section_name} ${o.modality}`.toLowerCase().includes(q)) &&
+      (programFilter === "All programs" || o.section_name.startsWith(programFilter)),
+  );
 
   const tabCounts: Record<CatalogTab, number> = {
     Programs: programs.length,
     Courses: courses.length,
     Sections: sections.length,
+    Offerings: offerings.length,
   };
   const visibleCount =
     tab === "Courses"
       ? filteredCourses.length
       : tab === "Programs"
         ? filteredPrograms.length
-        : filteredSections.length;
+        : tab === "Sections"
+          ? filteredSections.length
+          : filteredOfferings.length;
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -119,7 +141,7 @@ export function CatalogPage() {
       const preview = await previewCsvImport(file);
       setImportPreview(preview);
     } catch (err) {
-      setStatusMessage(err instanceof Error ? err.message : "CSV preview failed.");
+      setStatusMessage(err instanceof Error ? err.message : "Workbook preview failed.");
     } finally {
       e.target.value = "";
     }
@@ -133,7 +155,7 @@ export function CatalogPage() {
       setImportPreview(null);
       await loadAll();
     } catch (err) {
-      setStatusMessage(err instanceof Error ? err.message : "CSV commit failed.");
+      setStatusMessage(err instanceof Error ? err.message : "Workbook commit failed.");
     }
   };
 
@@ -159,13 +181,29 @@ export function CatalogPage() {
           lab_hours: formLabHours,
           required_room_type: formRoomType,
         });
-      } else {
+      } else if (tab === "Sections") {
         await createSection({
           term_id: activeTermId,
           program_id: Number(formProgId || programs[0]?.id || 1),
           name: formCode.trim(),
           year_level: formYearLevel,
           expected_size: formSize,
+        });
+      } else {
+        await createOffering({
+          term_id: activeTermId,
+          course_id: Number(formCourseId || courses[0]?.id),
+          section_id: Number(formSectionId || sections[0]?.id),
+          modality: formModality,
+          is_mandatory: true,
+          meetings: [
+            {
+              meeting_kind: formMeetingKind,
+              weekly_count: 1,
+              duration_minutes: formDuration,
+              modality: formModality,
+            },
+          ],
         });
       }
       setShowAddModal(false);
@@ -189,7 +227,7 @@ export function CatalogPage() {
             <input
               ref={fileInputRef}
               type="file"
-              accept=".csv,text/csv"
+              accept=".xlsx,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
               style={{ display: "none" }}
               onChange={handleFileChange}
             />
@@ -198,7 +236,7 @@ export function CatalogPage() {
               icon={<Download size={16} />}
               onClick={() => fileInputRef.current?.click()}
             >
-              Import CSV
+              Import XLSX / CSV
             </Button>
             <Button
               icon={<Plus size={16} />}
@@ -220,7 +258,7 @@ export function CatalogPage() {
         <Card>
           <div className="card-head">
             <div>
-              <h2>CSV Import Preview · {importPreview.filename}</h2>
+              <h2>Workbook Import Preview · {importPreview.filename}</h2>
               <p>
                 {importPreview.valid_rows} valid / {importPreview.error_rows} errors of{" "}
                 {importPreview.total_rows} rows (SHA-256 {importPreview.file_sha256.slice(0, 12)}…)
@@ -254,8 +292,10 @@ export function CatalogPage() {
           <CoursesTable courses={filteredCourses} />
         ) : tab === "Programs" ? (
           <ProgramsTable programs={filteredPrograms} />
-        ) : (
+        ) : tab === "Sections" ? (
           <SectionsTable sections={filteredSections} />
+        ) : (
+          <OfferingsTable offerings={filteredOfferings} />
         )}
         <CatalogPagination shownCount={visibleCount} totalCount={tabCounts[tab]} />
       </Card>
@@ -277,109 +317,167 @@ export function CatalogPage() {
               </button>
             </div>
             <div className="form-grid">
-              <label>
-                <span>{tab === "Sections" ? "Section name" : "Code"}</span>
-                <input
-                  required
-                  placeholder={tab === "Sections" ? "Section name" : tab === "Courses" ? "Course code" : "Program code"}
-                  value={formCode}
-                  onChange={(e) => setFormCode(e.target.value)}
-                />
-              </label>
-              {tab !== "Sections" && (
-                <label>
-                  <span>{tab === "Courses" ? "Course title" : "Program name"}</span>
-                  <input
-                    required
-                    value={formTitle}
-                    onChange={(e) => setFormTitle(e.target.value)}
-                  />
-                </label>
-              )}
-              {(tab === "Programs" || tab === "Courses") && (
-                <Select
-                  label="Department"
-                  value={formDeptId}
-                  onChange={setFormDeptId}
-                >
-                  {departments.map((d) => (
-                    <option key={d.id} value={d.id}>
-                      {d.code} — {d.name}
-                    </option>
-                  ))}
-                </Select>
-              )}
-              {(tab === "Courses" || tab === "Sections") && (
-                <Select
-                  label="Program"
-                  value={formProgId}
-                  onChange={setFormProgId}
-                >
-                  {programs.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.code}
-                    </option>
-                  ))}
-                </Select>
-              )}
-              {tab === "Courses" && (
+              {tab === "Offerings" ? (
                 <>
-                  <label>
-                    <span>Units</span>
-                    <input
-                      type="number"
-                      step="0.5"
-                      value={formUnits}
-                      onChange={(e) => setFormUnits(Number(e.target.value))}
-                    />
-                  </label>
-                  <label>
-                    <span>Lecture / Lab hours</span>
-                    <div style={{ display: "flex", gap: "8px" }}>
-                      <input
-                        type="number"
-                        value={formLecHours}
-                        onChange={(e) => setFormLecHours(Number(e.target.value))}
-                      />
-                      <input
-                        type="number"
-                        value={formLabHours}
-                        onChange={(e) => setFormLabHours(Number(e.target.value))}
-                      />
-                    </div>
-                  </label>
                   <Select
-                    label="Required room type"
-                    value={formRoomType}
-                    onChange={setFormRoomType}
+                    label="Course"
+                    value={formCourseId}
+                    onChange={setFormCourseId}
                   >
-                    <option value="Computer Laboratory">Computer Laboratory</option>
-                    <option value="Lecture Room">Lecture Room</option>
-                    <option value="Flexible Space">Flexible Space</option>
+                    {courses.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.code} — {c.title}
+                      </option>
+                    ))}
                   </Select>
+                  <Select
+                    label="Section"
+                    value={formSectionId}
+                    onChange={setFormSectionId}
+                  >
+                    {sections.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name} ({s.expected_size} students)
+                      </option>
+                    ))}
+                  </Select>
+                  <Select
+                    label="Modality"
+                    value={formModality}
+                    onChange={(v) => setFormModality(v as "Onsite" | "Online" | "Hybrid")}
+                  >
+                    <option value="Onsite">Onsite</option>
+                    <option value="Hybrid">Hybrid</option>
+                    <option value="Online">Online</option>
+                  </Select>
+                  <Select
+                    label="Meeting kind"
+                    value={formMeetingKind}
+                    onChange={(v) => setFormMeetingKind(v as "Lecture" | "Laboratory" | "Combined")}
+                  >
+                    <option value="Combined">Combined</option>
+                    <option value="Lecture">Lecture</option>
+                    <option value="Laboratory">Laboratory</option>
+                  </Select>
+                  <label>
+                    <span>Duration (minutes)</span>
+                    <input
+                      type="number"
+                      min={30}
+                      max={240}
+                      step={15}
+                      value={formDuration}
+                      onChange={(e) => setFormDuration(Number(e.target.value) || 90)}
+                    />
+                  </label>
                 </>
-              )}
-              {tab === "Sections" && (
+              ) : (
                 <>
                   <label>
-                    <span>Year level</span>
+                    <span>{tab === "Sections" ? "Section name" : "Code"}</span>
                     <input
-                      type="number"
-                      min={1}
-                      max={6}
-                      value={formYearLevel}
-                      onChange={(e) => setFormYearLevel(Number(e.target.value))}
+                      required
+                      placeholder={tab === "Sections" ? "Section name" : tab === "Courses" ? "Course code" : "Program code"}
+                      value={formCode}
+                      onChange={(e) => setFormCode(e.target.value)}
                     />
                   </label>
-                  <label>
-                    <span>Expected students</span>
-                    <input
-                      type="number"
-                      min={1}
-                      value={formSize}
-                      onChange={(e) => setFormSize(Number(e.target.value))}
-                    />
-                  </label>
+                  {tab !== "Sections" && (
+                    <label>
+                      <span>{tab === "Courses" ? "Course title" : "Program name"}</span>
+                      <input
+                        required
+                        value={formTitle}
+                        onChange={(e) => setFormTitle(e.target.value)}
+                      />
+                    </label>
+                  )}
+                  {(tab === "Programs" || tab === "Courses") && (
+                    <Select
+                      label="Department"
+                      value={formDeptId}
+                      onChange={setFormDeptId}
+                    >
+                      {departments.map((d) => (
+                        <option key={d.id} value={d.id}>
+                          {d.code} — {d.name}
+                        </option>
+                      ))}
+                    </Select>
+                  )}
+                  {(tab === "Courses" || tab === "Sections") && (
+                    <Select
+                      label="Program"
+                      value={formProgId}
+                      onChange={setFormProgId}
+                    >
+                      {programs.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.code}
+                        </option>
+                      ))}
+                    </Select>
+                  )}
+                  {tab === "Courses" && (
+                    <>
+                      <label>
+                        <span>Units</span>
+                        <input
+                          type="number"
+                          step="0.5"
+                          value={formUnits}
+                          onChange={(e) => setFormUnits(Number(e.target.value))}
+                        />
+                      </label>
+                      <label>
+                        <span>Lecture / Lab hours</span>
+                        <div style={{ display: "flex", gap: "8px" }}>
+                          <input
+                            type="number"
+                            value={formLecHours}
+                            onChange={(e) => setFormLecHours(Number(e.target.value))}
+                          />
+                          <input
+                            type="number"
+                            value={formLabHours}
+                            onChange={(e) => setFormLabHours(Number(e.target.value))}
+                          />
+                        </div>
+                      </label>
+                      <Select
+                        label="Required room type"
+                        value={formRoomType}
+                        onChange={setFormRoomType}
+                      >
+                        <option value="Computer Laboratory">Computer Laboratory</option>
+                        <option value="Lecture Room">Lecture Room</option>
+                        <option value="Flexible Space">Flexible Space</option>
+                      </Select>
+                    </>
+                  )}
+                  {tab === "Sections" && (
+                    <>
+                      <label>
+                        <span>Year level</span>
+                        <input
+                          type="number"
+                          min={1}
+                          max={6}
+                          value={formYearLevel}
+                          onChange={(e) => setFormYearLevel(Number(e.target.value))}
+                        />
+                      </label>
+                      <label>
+                        <span>Expected students</span>
+                        <input
+                          type="number"
+                          min={1}
+                          value={formSize}
+                          onChange={(e) => setFormSize(Number(e.target.value))}
+                        />
+                      </label>
+                    </>
+                  )}
                 </>
               )}
             </div>

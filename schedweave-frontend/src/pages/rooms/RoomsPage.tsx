@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
-import { Plus, X } from "lucide-react";
-import { createRoom, fetchRooms, type ApiRoom } from "@/api/resources";
+import { CalendarOff, Plus, X } from "lucide-react";
+import {
+  addRoomClosure,
+  createRoom,
+  fetchRooms,
+  type ApiRoom,
+} from "@/api/resources";
 import { Button } from "@/components/ui/Button";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Select } from "@/components/ui/Select";
@@ -15,6 +20,11 @@ export function RoomsPage() {
   const [building, setBuilding] = useState("ICT Building");
   const [capacity, setCapacity] = useState(40);
   const [featuresText, setFeaturesText] = useState("Projector, AC");
+
+  const [closureRoom, setClosureRoom] = useState<ApiRoom | null>(null);
+  const [closureKind, setClosureKind] = useState<"Closure" | "Maintenance" | "InstitutionalEvent">("Maintenance");
+  const [closureReason, setClosureReason] = useState("");
+
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -57,14 +67,46 @@ export function RoomsPage() {
     }
   };
 
+  const handleRecordClosure = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!closureRoom) return;
+    setSubmitting(true);
+    setStatusMessage(null);
+    try {
+      const res = await addRoomClosure(closureRoom.id, {
+        reason_kind: closureKind,
+        reason: closureReason.trim(),
+      });
+      setClosureRoom(null);
+      setClosureReason("");
+      setStatusMessage(`${closureRoom.code}: ${res.message}`);
+      await loadRooms();
+    } catch (err) {
+      setStatusMessage(err instanceof Error ? err.message : "Failed to record room closure.");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   return (
     <>
       <PageHeader
         page="rooms"
         action={
-          <Button icon={<Plus size={16} />} onClick={() => setShowAddModal(true)}>
-            Add room
-          </Button>
+          <>
+            {rooms[0] && (
+              <Button
+                variant="secondary"
+                icon={<CalendarOff size={15} />}
+                onClick={() => setClosureRoom(rooms[0])}
+              >
+                Record closure
+              </Button>
+            )}
+            <Button icon={<Plus size={16} />} onClick={() => setShowAddModal(true)}>
+              Add room
+            </Button>
+          </>
         }
       />
       {statusMessage && (
@@ -75,7 +117,7 @@ export function RoomsPage() {
         </div>
       )}
       <RoomMetrics rooms={rooms} />
-      <RoomsTableCard rooms={rooms} />
+      <RoomsTableCard rooms={rooms} onRecordClosure={setClosureRoom} />
       {showAddModal && (
         <div className="modal-backdrop" onMouseDown={() => setShowAddModal(false)}>
           <form
@@ -139,6 +181,68 @@ export function RoomsPage() {
               </Button>
               <Button disabled={submitting} type="submit">
                 {submitting ? "Saving…" : "Save room"}
+              </Button>
+            </div>
+          </form>
+        </div>
+      )}
+      {closureRoom && (
+        <div className="modal-backdrop" onMouseDown={() => setClosureRoom(null)}>
+          <form
+            className="modal"
+            onMouseDown={(e) => e.stopPropagation()}
+            onSubmit={handleRecordClosure}
+          >
+            <div className="card-head">
+              <h2>Record room unavailability</h2>
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => setClosureRoom(null)}
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <div className="stack-form">
+              <Select
+                label="Room"
+                value={String(closureRoom.id)}
+                onChange={(val) => {
+                  const found = rooms.find((r) => r.id === Number(val));
+                  if (found) setClosureRoom(found);
+                }}
+              >
+                {rooms.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.code} ({r.building})
+                  </option>
+                ))}
+              </Select>
+              <Select
+                label="Reason category"
+                value={closureKind}
+                onChange={(v) => setClosureKind(v as "Closure" | "Maintenance" | "InstitutionalEvent")}
+              >
+                <option value="Maintenance">Maintenance</option>
+                <option value="Closure">Closure</option>
+                <option value="InstitutionalEvent">Institutional Event</option>
+              </Select>
+              <label>
+                <span>Details</span>
+                <textarea
+                  required
+                  placeholder="Describe the maintenance window or closure reason..."
+                  value={closureReason}
+                  onChange={(e) => setClosureReason(e.target.value)}
+                />
+              </label>
+            </div>
+            <div className="modal-actions">
+              <Button variant="secondary" onClick={() => setClosureRoom(null)}>
+                Cancel
+              </Button>
+              <Button disabled={submitting} type="submit">
+                {submitting ? "Recording…" : "Save closure"}
               </Button>
             </div>
           </form>

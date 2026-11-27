@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Plus, X } from "lucide-react";
+import { Check, Plus, X } from "lucide-react";
 import {
   fetchCourses,
   fetchDepartments,
@@ -8,15 +8,20 @@ import {
 } from "@/api/catalog";
 import {
   createFaculty,
+  fetchAdminChangeRequests,
   fetchFaculty,
+  reviewChangeRequest,
   updateFacultyPreferences,
   updateFacultyQualifications,
+  type ApiAdminChangeRequest,
   type ApiFaculty,
 } from "@/api/resources";
+import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
+import { Card } from "@/components/ui/Card";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Select } from "@/components/ui/Select";
-import { WEEKDAYS } from "@/config/calendar";
+import { formatRelativeTime, WEEKDAYS } from "@/config/calendar";
 import { FacultyAvailabilityCard } from "@/pages/faculty/FacultyAvailabilityCard";
 import { FacultyListCard } from "@/pages/faculty/FacultyListCard";
 import { useAvailabilitySlots } from "@/pages/faculty/useAvailabilitySlots";
@@ -25,6 +30,9 @@ export function FacultyPage() {
   const [members, setMembers] = useState<ApiFaculty[]>([]);
   const [courses, setCourses] = useState<ApiCourse[]>([]);
   const [departments, setDepartments] = useState<ApiDepartment[]>([]);
+  const [changeRequests, setChangeRequests] = useState<ApiAdminChangeRequest[]>(
+    [],
+  );
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
@@ -38,14 +46,16 @@ export function FacultyPage() {
 
   const loadData = useCallback(async () => {
     try {
-      const [facList, courseList, deptList] = await Promise.all([
+      const [facList, courseList, deptList, reqList] = await Promise.all([
         fetchFaculty(),
         fetchCourses(),
         fetchDepartments(),
+        fetchAdminChangeRequests().catch(() => [] as ApiAdminChangeRequest[]),
       ]);
       setMembers(facList);
       setCourses(courseList);
       setDepartments(deptList);
+      setChangeRequests(reqList);
       if (deptList[0] && !deptId) setDeptId(String(deptList[0].id));
       setSelectedId((prev) =>
         prev && facList.some((m) => m.id === prev) ? prev : (facList[0]?.id ?? null),
@@ -130,6 +140,23 @@ export function FacultyPage() {
     }
   };
 
+  const handleReviewRequest = async (
+    requestId: number,
+    status: "Approved" | "Rejected",
+  ) => {
+    setSaving(true);
+    setStatusMessage(null);
+    try {
+      const res = await reviewChangeRequest(requestId, status);
+      setStatusMessage(res.message);
+      await loadData();
+    } catch (err) {
+      setStatusMessage(err instanceof Error ? err.message : "Review failed.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
   return (
     <>
       <PageHeader
@@ -166,6 +193,73 @@ export function FacultyPage() {
             onToggleQualification={handleToggleQualification}
           />
         )}
+      </div>
+      <div style={{ marginTop: "18px" }}>
+        <Card>
+          <div className="card-head">
+            <div>
+              <h2>Faculty change request queue</h2>
+              <p>Review schedule adjustment requests submitted via the Faculty Portal</p>
+            </div>
+            <Badge
+              tone={
+                changeRequests.some((r) => r.status === "Pending")
+                  ? "warning"
+                  : "success"
+              }
+            >
+              {changeRequests.filter((r) => r.status === "Pending").length} pending
+            </Badge>
+          </div>
+          {changeRequests.length === 0 ? (
+            <p>No faculty change requests for this term.</p>
+          ) : (
+            <div className="activity-list">
+              {changeRequests.map((req) => (
+                <div className="activity-row" key={req.id}>
+                  <span className="avatar">{req.faculty_initials}</span>
+                  <div>
+                    <strong>
+                      {req.faculty_name} · {req.request_type}
+                      {req.course_code ? ` (${req.course_code})` : ""}
+                    </strong>
+                    <p>{req.reason}</p>
+                    <small>{formatRelativeTime(req.created_at)}</small>
+                  </div>
+                  <Badge
+                    tone={
+                      req.status === "Approved"
+                        ? "success"
+                        : req.status === "Rejected"
+                          ? "danger"
+                          : "warning"
+                    }
+                  >
+                    {req.status}
+                  </Badge>
+                  {req.status === "Pending" && (
+                    <div style={{ display: "flex", gap: "6px" }}>
+                      <Button
+                        variant="secondary"
+                        disabled={saving}
+                        onClick={() => handleReviewRequest(req.id, "Rejected")}
+                      >
+                        Reject
+                      </Button>
+                      <Button
+                        icon={<Check size={14} />}
+                        disabled={saving}
+                        onClick={() => handleReviewRequest(req.id, "Approved")}
+                      >
+                        Approve
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </Card>
       </div>
       {showAddModal && (
         <div className="modal-backdrop" onMouseDown={() => setShowAddModal(false)}>

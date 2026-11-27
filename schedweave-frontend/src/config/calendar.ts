@@ -44,12 +44,13 @@ export const REPAIR_STEP_LABELS = [
   "Approve",
 ] as const;
 
-export type CatalogTab = "Programs" | "Courses" | "Sections";
+export type CatalogTab = "Programs" | "Courses" | "Sections" | "Offerings";
 
 export const CATALOG_TABS: readonly CatalogTab[] = [
   "Programs",
   "Courses",
   "Sections",
+  "Offerings",
 ];
 
 export function halfHourSlotFromTime(timeStr: string): number {

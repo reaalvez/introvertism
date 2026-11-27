@@ -157,3 +157,7 @@ export function fetchSolverRunMetrics(runId: number): Promise<ApiRunMetric[]> {
 export async function downloadScheduleCsv(versionId: number): Promise<void> {
   await apiDownloadFile(`/exports/${versionId}/download.csv`, `schedweave-v${versionId}.csv`);
 }
+
+export async function downloadScheduleXlsx(versionId: number): Promise<void> {
+  await apiDownloadFile(`/exports/${versionId}/download.xlsx`, `schedweave-v${versionId}.xlsx`);
+}

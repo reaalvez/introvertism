@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Check, Download, RefreshCw } from "lucide-react";
 import {
   applyScheduleOverride,
-  downloadScheduleCsv,
+  downloadScheduleXlsx,
   fetchScheduleDetail,
   fetchScheduleVersions,
   transitionScheduleVersion,
@@ -170,9 +170,9 @@ export function WorkspacePage() {
               variant="secondary"
               icon={<Download size={15} />}
               disabled={!detail}
-              onClick={() => detail && void downloadScheduleCsv(detail.version.id)}
+              onClick={() => detail && void downloadScheduleXlsx(detail.version.id)}
             >
-              Export CSV
+              Export XLSX
             </Button>
             <Button
               variant="secondary"

@@ -6,7 +6,7 @@ import {
   type ApiDashboardOverview,
   type ApiReadinessResponse,
 } from "@/api/dashboard";
-import { downloadScheduleCsv } from "@/api/schedules";
+import { downloadScheduleXlsx } from "@/api/schedules";
 import { Button } from "@/components/ui/Button";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { ActiveSolverJobCard } from "@/pages/dashboard/ActiveSolverJobCard";
@@ -53,7 +53,7 @@ export function DashboardPage({
     if (!overview?.version_id) return;
     setExporting(true);
     try {
-      await downloadScheduleCsv(overview.version_id);
+      await downloadScheduleXlsx(overview.version_id);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Export failed.");
     } finally {

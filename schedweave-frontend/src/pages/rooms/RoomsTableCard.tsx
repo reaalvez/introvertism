@@ -7,9 +7,13 @@ import { Select } from "@/components/ui/Select";
 
 type RoomsTableCardProps = {
   rooms: readonly ApiRoom[];
+  onRecordClosure: (room: ApiRoom) => void;
 };
 
-export function RoomsTableCard({ rooms }: RoomsTableCardProps) {
+export function RoomsTableCard({
+  rooms,
+  onRecordClosure,
+}: RoomsTableCardProps) {
   const [query, setQuery] = useState("");
   const [typeFilter, setTypeFilter] = useState("All room types");
   const [buildingFilter, setBuildingFilter] = useState("All buildings");
@@ -67,6 +71,7 @@ export function RoomsTableCard({ rooms }: RoomsTableCardProps) {
           "Capacity",
           "Features",
           "Utilization",
+          "Action",
         ]}
         rows={filtered.map((room) => [
           <div>
@@ -83,6 +88,13 @@ export function RoomsTableCard({ rooms }: RoomsTableCardProps) {
               <span style={{ width: `${room.utilization_percent}%` }} />
             </div>
           </div>,
+          <button
+            type="button"
+            className="link"
+            onClick={() => onRecordClosure(room)}
+          >
+            Log closure
+          </button>,
         ])}
       />
     </Card>

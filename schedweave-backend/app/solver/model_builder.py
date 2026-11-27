@@ -112,10 +112,10 @@ class JointCPSATModelBuilder:
         # moved_vars[mid] -> BoolVar (only when baseline is provided)
         moved_vars: dict[int, cp_model.IntVar] = {}
 
-        # Interval lists for exact AddNoOverlap constraints
-        room_day_intervals: dict[tuple[int, int], list[cp_model.IntervalVar]] = defaultdict(list)
-        fac_day_intervals: dict[tuple[int, int], list[cp_model.IntervalVar]] = defaultdict(list)
-        sec_day_intervals: dict[tuple[int, int], list[cp_model.IntervalVar]] = defaultdict(list)
+        # Slot-occupancy clique lists for exact H02 (room), H03 (faculty), H04 (section) NoOverlap
+        room_slot_vars: dict[tuple[int, int, int], list[cp_model.IntVar]] = defaultdict(list)
+        fac_slot_vars: dict[tuple[int, int, int], list[cp_model.IntVar]] = defaultdict(list)
+        sec_slot_vars: dict[tuple[int, int, int], list[cp_model.IntVar]] = defaultdict(list)
         # Faculty unit load tracking (scaled x10 for integer precision)
         fac_load_terms: dict[int, list[Any]] = defaultdict(list)
 
@@ -179,7 +179,7 @@ class JointCPSATModelBuilder:
                 unassigned_vars[mid] = u_var
                 objective_terms.append(1_000_000 * u_var)
 
-            # Create time slot BoolVars & section NoOverlap intervals (H04)
+            # Create time slot BoolVars & section NoOverlap cliques (H04)
             m_time_vars: list[cp_model.IntVar] = []
             hint_p = hints_by_mid.get(mid)
             for d, s in cand_slots:
@@ -189,11 +189,12 @@ class JointCPSATModelBuilder:
                 if hint_p and not hint_p.is_unassigned and hint_p.day_index == d and hint_p.start_slot == s:
                     model.AddHint(tv, 1)
                 for sec_id in meeting.section_ids:
-                    iv = model.NewOptionalFixedSizeIntervalVar(s, dur, tv, f"sec_iv_m{mid}_s{sec_id}_d{d}_{s}")
-                    sec_day_intervals[(sec_id, d)].append(iv)
+                    for h in range(s, s + dur):
+                        sec_slot_vars[(sec_id, d, h)].append(tv)
 
-            # Create room BoolVars (H05) & room-slot conjunction intervals (H02)
+            # Create room BoolVars (H05) & room-slot occupancy cliques (H02)
             m_room_vars: list[cp_model.IntVar] = []
+            single_room = len(elig_rooms) == 1
             for rid in elig_rooms:
                 rv = model.NewBoolVar(f"r_m{mid}_r{rid}")
                 room_vars[(mid, rid)] = rv
@@ -210,15 +211,19 @@ class JointCPSATModelBuilder:
                         if _slot_range_blocked(d, s, dur, room.blocked_slots):
                             # Cannot pick both this room and this blocked slot (H08)
                             model.Add(tv + rv <= 1)
+                        elif single_room and u_var is None:
+                            for h in range(s, s + dur):
+                                room_slot_vars[(rid, d, h)].append(tv)
                         else:
                             active_rd = model.NewBoolVar(f"tr_m{mid}_r{rid}_d{d}_s{s}")
-                            model.AddBoolAnd([tv, rv]).OnlyEnforceIf(active_rd)
-                            model.AddBoolOr([tv.Not(), rv.Not()]).OnlyEnforceIf(active_rd.Not())
-                            iv = model.NewOptionalFixedSizeIntervalVar(s, dur, active_rd, f"rm_iv_m{mid}_r{rid}_d{d}_{s}")
-                            room_day_intervals[(rid, d)].append(iv)
+                            # Sufficient lower-bound linearization for AtMostOne upper-bounded occupancy
+                            model.Add(active_rd >= tv + rv - 1)
+                            for h in range(s, s + dur):
+                                room_slot_vars[(rid, d, h)].append(active_rd)
 
-            # Create faculty BoolVars (H06) & faculty-slot conjunction intervals (H03)
+            # Create faculty BoolVars (H06) & faculty-slot occupancy cliques (H03)
             m_fac_vars: list[cp_model.IntVar] = []
+            single_fac = len(elig_faculty) == 1
             units_scaled = max(1, int(round(meeting.units * 10)))
             for fid in elig_faculty:
                 fv = model.NewBoolVar(f"f_m{mid}_f{fid}")
@@ -234,11 +239,14 @@ class JointCPSATModelBuilder:
                         # Hard faculty unavailability (H03)
                         model.Add(tv + fv <= 1)
                     else:
-                        active_fd = model.NewBoolVar(f"tf_m{mid}_f{fid}_d{d}_s{s}")
-                        model.AddBoolAnd([tv, fv]).OnlyEnforceIf(active_fd)
-                        model.AddBoolOr([tv.Not(), fv.Not()]).OnlyEnforceIf(active_fd.Not())
-                        iv = model.NewOptionalFixedSizeIntervalVar(s, dur, active_fd, f"fac_iv_m{mid}_f{fid}_d{d}_{s}")
-                        fac_day_intervals[(fid, d)].append(iv)
+                        if single_fac and u_var is None:
+                            active_fd = tv
+                        else:
+                            active_fd = model.NewBoolVar(f"tf_m{mid}_f{fid}_d{d}_s{s}")
+                            # Sufficient lower-bound linearization: non-negative cost + AtMostOne cap
+                            model.Add(active_fd >= tv + fv - 1)
+                        for h in range(s, s + dur):
+                            fac_slot_vars[(fid, d, h)].append(active_fd)
                         disutil = fac.slot_disutilities.get((d, s), 4)
                         if disutil > 0:
                             objective_terms.append(disutil * w_pref * active_fd)
@@ -270,20 +278,20 @@ class JointCPSATModelBuilder:
                         model.Add(mv == 1)
                     objective_terms.append(10_000 * mv)
 
-        # H02: Room NoOverlap
-        for intervals in room_day_intervals.values():
-            if len(intervals) > 1:
-                model.AddNoOverlap(intervals)
+        # H02: Room NoOverlap (exact discrete slot cliques)
+        for vars_at_slot in room_slot_vars.values():
+            if len(vars_at_slot) > 1:
+                model.AddAtMostOne(vars_at_slot)
 
-        # H03: Faculty NoOverlap
-        for intervals in fac_day_intervals.values():
-            if len(intervals) > 1:
-                model.AddNoOverlap(intervals)
+        # H03: Faculty NoOverlap (exact discrete slot cliques)
+        for vars_at_slot in fac_slot_vars.values():
+            if len(vars_at_slot) > 1:
+                model.AddAtMostOne(vars_at_slot)
 
-        # H04: Section NoOverlap
-        for intervals in sec_day_intervals.values():
-            if len(intervals) > 1:
-                model.AddNoOverlap(intervals)
+        # H04: Section NoOverlap (exact discrete slot cliques)
+        for vars_at_slot in sec_slot_vars.values():
+            if len(vars_at_slot) > 1:
+                model.AddAtMostOne(vars_at_slot)
 
         # H06: Faculty maximum unit loads & S03 minimax fairness spread
         load_pct_vars: list[cp_model.IntVar] = []

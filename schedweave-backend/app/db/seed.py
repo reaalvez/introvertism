@@ -21,6 +21,12 @@ import psycopg
 from app.core.crypto import AES256GCMCipher, EncryptionContext, get_cipher
 from app.db.connection import db_session
 from app.db.migrations import apply_migrations
+from app.services.db_helpers import end_time_from_start, time_from_slot
+from app.solver.alns import ALNSConfig, AdaptiveALNSImprover
+from app.solver.db_loader import load_term_instance
+from app.solver.dto import SolverStatus
+from app.solver.model_builder import JointCPSATModelBuilder
+from app.solver.validator import IndependentScheduleValidator
 
 DEFAULT_DEV_PASSWORD = "SchedWeave!2026"
 PBKDF2_ITERATIONS = 600_000
@@ -251,15 +257,27 @@ def seed_database() -> dict[str, int]:
                     program_ids[code] = pid
             counts["programs"] = len(program_ids)
 
-            # 5. Courses
+            # 5. Courses (PRMSU Sta. Cruz CCIT, CABA & GE curriculum)
             courses_spec = [
-                ("IT 311", "Systems Analysis and Design", "CCIT", "BSIT", 3.0, 2.0, 3.0, "Computer Laboratory"),
-                ("CS 214", "Data Structures and Algorithms", "CCIT", "BSCS", 3.0, 2.0, 3.0, "Computer Laboratory"),
-                ("IT 325", "Web Systems and Technologies", "CCIT", "BSIT", 3.0, 2.0, 3.0, "Computer Laboratory"),
-                ("GE 108", "Ethics", "GE", None, 3.0, 3.0, 0.0, "Lecture Room"),
-                ("CS 221", "Information Management", "CCIT", "BSCS", 3.0, 2.0, 3.0, "Lecture Room"),
-                ("IT 412", "Capstone Project 1", "CCIT", "BSIT", 3.0, 0.0, 3.0, "Flexible Space"),
+                ("IT 101", "Introduction to Computing", "CCIT", "BSIT", 3.0, 2.0, 3.0, "Computer Laboratory"),
+                ("IT 102", "Computer Programming 1", "CCIT", "BSIT", 3.0, 2.0, 3.0, "Computer Laboratory"),
+                ("IT 211", "Object-Oriented Programming", "CCIT", "BSIT", 3.0, 2.0, 3.0, "Computer Laboratory"),
                 ("IT 213", "Platform Technologies", "CCIT", "BSIT", 3.0, 2.0, 3.0, "Computer Laboratory"),
+                ("IT 311", "Systems Analysis and Design", "CCIT", "BSIT", 3.0, 2.0, 3.0, "Computer Laboratory"),
+                ("IT 312", "Networking 1", "CCIT", "BSIT", 3.0, 2.0, 3.0, "Computer Laboratory"),
+                ("IT 325", "Web Systems and Technologies", "CCIT", "BSIT", 3.0, 2.0, 3.0, "Computer Laboratory"),
+                ("IT 411", "Information Assurance and Security", "CCIT", "BSIT", 3.0, 3.0, 0.0, "Lecture Room"),
+                ("IT 412", "Capstone Project 1", "CCIT", "BSIT", 3.0, 0.0, 3.0, "Flexible Space"),
+                ("CS 211", "Discrete Structures 2", "CCIT", "BSCS", 3.0, 3.0, 0.0, "Lecture Room"),
+                ("CS 214", "Data Structures and Algorithms", "CCIT", "BSCS", 3.0, 2.0, 3.0, "Computer Laboratory"),
+                ("CS 215", "Operating Systems", "CCIT", "BSCS", 3.0, 2.0, 3.0, "Computer Laboratory"),
+                ("CS 221", "Information Management", "CCIT", "BSCS", 3.0, 2.0, 3.0, "Lecture Room"),
+                ("ACC 201", "Intermediate Accounting 1", "CABA", "BSA", 3.0, 3.0, 0.0, "Lecture Room"),
+                ("ACC 202", "Cost Accounting and Control", "CABA", "BSA", 3.0, 3.0, 0.0, "Lecture Room"),
+                ("BA 201", "Business Law and Obligations", "CABA", "BSA", 3.0, 3.0, 0.0, "Lecture Room"),
+                ("GE 104", "Mathematics in the Modern World", "GE", None, 3.0, 3.0, 0.0, "Lecture Room"),
+                ("GE 105", "Purposive Communication", "GE", None, 3.0, 3.0, 0.0, "Lecture Room"),
+                ("GE 108", "Ethics", "GE", None, 3.0, 3.0, 0.0, "Lecture Room"),
             ]
             course_ids: dict[str, int] = {}
             for code, title, dept_code, prog_code, units, lec_h, lab_h, room_type in courses_spec:
@@ -299,13 +317,14 @@ def seed_database() -> dict[str, int]:
                     course_ids[code] = cid
             counts["courses"] = len(course_ids)
 
-            # 6. Sections (matching catalogData.ts & workspaceData.ts)
+            # 6. Sections (representing BSIT, BSCS, and BSA cohorts)
             sections_spec = [
                 ("BSIT 1A", "BSIT", 1, 38),
                 ("BSIT 2A", "BSIT", 2, 35),
                 ("BSIT 3A", "BSIT", 3, 34),
                 ("BSCS 2A", "BSCS", 2, 32),
                 ("BSIT 4A", "BSIT", 4, 29),
+                ("BSA 2A", "BSA", 2, 40),
             ]
             section_ids: dict[str, int] = {}
             for name, prog_code, year_level, size in sections_spec:
@@ -339,51 +358,214 @@ def seed_database() -> dict[str, int]:
                     section_ids[name] = sid
             counts["sections"] = len(section_ids)
 
-            # 7. Faculty, Qualifications & Encrypted Preferences
+            # 7. Faculty, Qualifications & Varied Realistic Encrypted Preferences
+            # Tuple: (emp_code, full_name, initials, dept, email, emp_status, max_units, deloading, avail_status, quals, hard_unavail, ranked_prefs, comment)
             faculty_spec = [
-                ("EMP-001", "Dr. Maria Santos", "MS", "CCIT", "msantos@prmsu.edu.ph", 21.0, "Available", ["IT 311", "CS 221", "IT 325", "IT 412"]),
-                ("EMP-002", "Prof. Angelo Reyes", "AR", "CCIT", None, 18.0, "Available", ["CS 214", "IT 412", "CS 221"]),
-                ("EMP-003", "Prof. Liza Cruz", "LC", "CCIT", None, 18.0, "Limited", ["IT 325", "IT 213", "IT 311"]),
-                ("EMP-004", "Dr. Jose Ramos", "JR", "GE", None, 18.0, "Available", ["GE 108"]),
-                ("EMP-005", "Prof. Patricia Flores", "PF", "CCIT", None, 21.0, "Available", ["IT 311", "IT 325", "IT 213"]),
-                ("EMP-006", "Prof. Carlo Garcia", "CG", "CABA", None, 18.0, "Available", ["GE 108", "CS 221"]),
-                ("EMP-007", "Admin Scheduler", "AS", "CCIT", "admin@prmsu.edu.ph", 12.0, "Available", ["IT 311", "IT 412"]),
-                ("EMP-008", "Program Coordinator", "MR", "CCIT", "coordinator@prmsu.edu.ph", 15.0, "Available", ["IT 325", "CS 221"]),
+                (
+                    "EMP-001", "Dr. Maria Santos", "MS", "CCIT", "msantos@prmsu.edu.ph", "FullTime", 21.0, 3.0, "Available",
+                    ["IT 311", "CS 221", "IT 325", "IT 412", "IT 411"],
+                    [{"day_index": 4, "start_time": "15:00"}, {"day_index": 4, "start_time": "16:00"}],
+                    [
+                        {"day_index": 0, "start_time": "08:00", "level": "Preferred", "rank": 1},
+                        {"day_index": 0, "start_time": "10:00", "level": "Preferred", "rank": 2},
+                        {"day_index": 2, "start_time": "08:00", "level": "Preferred", "rank": 3},
+                        {"day_index": 3, "start_time": "09:00", "level": "Preferred", "rank": 4},
+                        {"day_index": 4, "start_time": "13:00", "level": "Avoid", "rank": 5},
+                        {"day_index": 4, "start_time": "14:00", "level": "Avoid", "rank": 6},
+                    ],
+                    "Prefer Mon/Wed/Thu morning blocks; Friday afternoon reserved for research advising.",
+                ),
+                (
+                    "EMP-002", "Prof. Angelo Reyes", "AR", "CCIT", None, "FullTime", 18.0, 0.0, "Available",
+                    ["CS 214", "IT 412", "CS 221", "CS 211", "CS 215"],
+                    [{"day_index": 0, "start_time": "15:00"}],
+                    [
+                        {"day_index": 1, "start_time": "08:00", "level": "Preferred", "rank": 1},
+                        {"day_index": 1, "start_time": "10:00", "level": "Preferred", "rank": 2},
+                        {"day_index": 3, "start_time": "08:00", "level": "Preferred", "rank": 3},
+                        {"day_index": 3, "start_time": "13:00", "level": "Preferred", "rank": 4},
+                        {"day_index": 0, "start_time": "08:00", "level": "Avoid", "rank": 5},
+                    ],
+                    "Prefer Tuesday/Thursday schedule for CS major labs and lectures.",
+                ),
+                (
+                    "EMP-003", "Prof. Liza Cruz", "LC", "CCIT", None, "FullTime", 18.0, 0.0, "Limited",
+                    ["IT 325", "IT 213", "IT 311", "IT 211", "IT 102"],
+                    [{"day_index": 2, "start_time": "08:00"}, {"day_index": 4, "start_time": "16:00"}],
+                    [
+                        {"day_index": 1, "start_time": "09:00", "level": "Preferred", "rank": 1},
+                        {"day_index": 1, "start_time": "13:00", "level": "Preferred", "rank": 2},
+                        {"day_index": 3, "start_time": "10:00", "level": "Preferred", "rank": 3},
+                        {"day_index": 4, "start_time": "09:00", "level": "Preferred", "rank": 4},
+                        {"day_index": 0, "start_time": "08:00", "level": "Avoid", "rank": 5},
+                    ],
+                    "Unavailable Wednesday early morning; prefer mid-morning and early afternoon labs.",
+                ),
+                (
+                    "EMP-004", "Dr. Jose Ramos", "JR", "GE", None, "FullTime", 18.0, 0.0, "Available",
+                    ["GE 108", "GE 105", "GE 104"],
+                    [{"day_index": 1, "start_time": "15:00"}],
+                    [
+                        {"day_index": 0, "start_time": "09:00", "level": "Preferred", "rank": 1},
+                        {"day_index": 2, "start_time": "09:00", "level": "Preferred", "rank": 2},
+                        {"day_index": 3, "start_time": "11:00", "level": "Preferred", "rank": 3},
+                        {"day_index": 4, "start_time": "09:00", "level": "Preferred", "rank": 4},
+                        {"day_index": 3, "start_time": "15:00", "level": "Avoid", "rank": 5},
+                    ],
+                    "Prefer MWF mid-morning GE blocks across Academic Building rooms.",
+                ),
+                (
+                    "EMP-005", "Prof. Patricia Flores", "PF", "CCIT", None, "FullTime", 21.0, 0.0, "Available",
+                    ["IT 311", "IT 325", "IT 213", "IT 101", "IT 211"],
+                    [{"day_index": 3, "start_time": "08:00"}],
+                    [
+                        {"day_index": 0, "start_time": "10:00", "level": "Preferred", "rank": 1},
+                        {"day_index": 0, "start_time": "13:00", "level": "Preferred", "rank": 2},
+                        {"day_index": 2, "start_time": "10:00", "level": "Preferred", "rank": 3},
+                        {"day_index": 4, "start_time": "10:00", "level": "Preferred", "rank": 4},
+                        {"day_index": 4, "start_time": "14:00", "level": "Preferred", "rank": 5},
+                    ],
+                    "Prefer late-morning and early-afternoon blocks on MWF.",
+                ),
+                (
+                    "EMP-006", "Prof. Carlo Garcia", "CG", "CABA", None, "FullTime", 18.0, 0.0, "Available",
+                    ["GE 108", "CS 221", "ACC 201", "BA 201"],
+                    [{"day_index": 4, "start_time": "14:00"}, {"day_index": 4, "start_time": "15:00"}],
+                    [
+                        {"day_index": 0, "start_time": "08:00", "level": "Preferred", "rank": 1},
+                        {"day_index": 1, "start_time": "10:00", "level": "Preferred", "rank": 2},
+                        {"day_index": 3, "start_time": "08:00", "level": "Preferred", "rank": 3},
+                        {"day_index": 3, "start_time": "14:00", "level": "Preferred", "rank": 4},
+                    ],
+                    "Available Mon–Thu; Friday afternoon reserved for CABA accreditation committee.",
+                ),
+                (
+                    "EMP-007", "Admin Scheduler", "AS", "CCIT", "admin@prmsu.edu.ph", "FullTime", 12.0, 6.0, "Available",
+                    ["IT 311", "IT 412", "IT 411"],
+                    [
+                        {"day_index": 0, "start_time": "08:00"},
+                        {"day_index": 0, "start_time": "09:00"},
+                        {"day_index": 0, "start_time": "10:00"},
+                    ],
+                    [
+                        {"day_index": 3, "start_time": "13:00", "level": "Preferred", "rank": 1},
+                        {"day_index": 4, "start_time": "10:00", "level": "Preferred", "rank": 2},
+                    ],
+                    "6-unit administrative deloading; unavailable Monday morning for executive meetings.",
+                ),
+                (
+                    "EMP-008", "Program Coordinator", "MR", "CCIT", "coordinator@prmsu.edu.ph", "FullTime", 15.0, 3.0, "Available",
+                    ["IT 325", "CS 221", "IT 411", "IT 101"],
+                    [{"day_index": 0, "start_time": "13:00"}, {"day_index": 0, "start_time": "14:00"}],
+                    [
+                        {"day_index": 1, "start_time": "10:00", "level": "Preferred", "rank": 1},
+                        {"day_index": 2, "start_time": "13:00", "level": "Preferred", "rank": 2},
+                        {"day_index": 3, "start_time": "14:00", "level": "Preferred", "rank": 3},
+                    ],
+                    "3-unit coordinator deloading; Monday afternoons reserved for student advising.",
+                ),
+                (
+                    "EMP-009", "Engr. Marco Villanueva", "MV", "CCIT", None, "FullTime", 18.0, 0.0, "Available",
+                    ["IT 101", "IT 102", "IT 312", "CS 215", "IT 213"],
+                    [{"day_index": 4, "start_time": "08:00"}],
+                    [
+                        {"day_index": 0, "start_time": "13:00", "level": "Preferred", "rank": 1},
+                        {"day_index": 1, "start_time": "14:00", "level": "Preferred", "rank": 2},
+                        {"day_index": 2, "start_time": "13:00", "level": "Preferred", "rank": 3},
+                        {"day_index": 3, "start_time": "14:00", "level": "Preferred", "rank": 4},
+                        {"day_index": 0, "start_time": "08:00", "level": "Avoid", "rank": 5},
+                    ],
+                    "Prefer afternoon laboratory blocks for networking and systems courses.",
+                ),
+                (
+                    "EMP-010", "Prof. Hannah Bautista", "HB", "CABA", None, "FullTime", 18.0, 0.0, "Available",
+                    ["ACC 201", "ACC 202", "BA 201"],
+                    [{"day_index": 2, "start_time": "15:00"}],
+                    [
+                        {"day_index": 1, "start_time": "09:00", "level": "Preferred", "rank": 1},
+                        {"day_index": 1, "start_time": "11:00", "level": "Preferred", "rank": 2},
+                        {"day_index": 3, "start_time": "11:00", "level": "Preferred", "rank": 3},
+                        {"day_index": 4, "start_time": "08:00", "level": "Preferred", "rank": 4},
+                        {"day_index": 4, "start_time": "10:00", "level": "Preferred", "rank": 5},
+                    ],
+                    "Prefer Tuesday/Thursday/Friday morning accounting lectures in Business Building.",
+                ),
+                (
+                    "EMP-011", "Prof. Rafael Mendoza", "RM", "GE", None, "FullTime", 18.0, 0.0, "Available",
+                    ["GE 104", "GE 105", "GE 108", "CS 211"],
+                    [{"day_index": 4, "start_time": "13:00"}],
+                    [
+                        {"day_index": 0, "start_time": "11:00", "level": "Preferred", "rank": 1},
+                        {"day_index": 1, "start_time": "13:00", "level": "Preferred", "rank": 2},
+                        {"day_index": 3, "start_time": "10:00", "level": "Preferred", "rank": 3},
+                        {"day_index": 3, "start_time": "13:00", "level": "Preferred", "rank": 4},
+                        {"day_index": 4, "start_time": "10:00", "level": "Preferred", "rank": 5},
+                    ],
+                    "Prefer midday and early afternoon blocks for Mathematics and Communication.",
+                ),
+                (
+                    "EMP-012", "Inst. Bianca Soriano", "BS", "CCIT", None, "PartTime", 12.0, 0.0, "Limited",
+                    ["IT 101", "IT 102", "IT 211", "IT 325"],
+                    [
+                        {"day_index": 0, "start_time": "08:00"},
+                        {"day_index": 0, "start_time": "09:00"},
+                        {"day_index": 1, "start_time": "08:00"},
+                        {"day_index": 1, "start_time": "09:00"},
+                    ],
+                    [
+                        {"day_index": 2, "start_time": "14:00", "level": "Preferred", "rank": 1},
+                        {"day_index": 3, "start_time": "14:00", "level": "Preferred", "rank": 2},
+                        {"day_index": 4, "start_time": "13:00", "level": "Preferred", "rank": 3},
+                        {"day_index": 4, "start_time": "15:00", "level": "Preferred", "rank": 4},
+                    ],
+                    "Part-time industry lecturer; available mainly Wednesday–Friday afternoons.",
+                ),
             ]
             faculty_ids: dict[str, int] = {}
-            for emp_code, full_name, initials, dept_code, email, max_units, avail_status, quals in faculty_spec:
+            for (
+                emp_code, full_name, initials, dept_code, email, emp_status,
+                max_units, deloading_units, avail_status, quals, hard_unavail, ranked_prefs, comment,
+            ) in faculty_spec:
                 emp_idx = s.bidx("faculty", "employee_code", emp_code)
                 cur.execute("SELECT id FROM faculty WHERE employee_code_blind_idx = %s;", (emp_idx,))
                 existing = cur.fetchone()
+                fac_payload = {
+                    "employee_code": emp_code,
+                    "full_name": full_name,
+                    "initials": initials,
+                    "max_units": max_units,
+                    "deloading_units": deloading_units,
+                    "max_consecutive_hours": 4,
+                }
                 if existing:
                     fid = existing["id"]
+                    key_id, blob = s.encrypt_row("faculty", fid, fac_payload)
+                    cur.execute(
+                        """
+                        UPDATE faculty
+                        SET employment_status = %s, availability_status = %s,
+                            encryption_key_id = %s, encrypted_payload = %s
+                        WHERE id = %s;
+                        """,
+                        (emp_status, avail_status, key_id, blob, fid),
+                    )
                 else:
                     fid = s.next_id("faculty")
-                    key_id, blob = s.encrypt_row(
-                        "faculty",
-                        fid,
-                        {
-                            "employee_code": emp_code,
-                            "full_name": full_name,
-                            "initials": initials,
-                            "max_units": max_units,
-                            "deloading_units": 0.0,
-                            "max_consecutive_hours": 4,
-                        },
-                    )
+                    key_id, blob = s.encrypt_row("faculty", fid, fac_payload)
                     cur.execute(
                         """
                         INSERT INTO faculty (
                             id, user_id, department_id, employee_code_blind_idx,
                             employment_status, availability_status, encryption_key_id, encrypted_payload
                         )
-                        VALUES (%s, %s, %s, %s, 'FullTime', %s, %s, %s);
+                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s);
                         """,
                         (
                             fid,
                             user_ids[email] if email else None,
                             dept_ids[dept_code],
                             emp_idx,
+                            emp_status,
                             avail_status,
                             key_id,
                             blob,
@@ -401,25 +583,20 @@ def seed_database() -> dict[str, int]:
                         (fid, course_ids[course_code]),
                     )
 
+                pref_payload = {
+                    "hard_unavailable_slots": hard_unavail,
+                    "ranked_slot_preferences": ranked_prefs,
+                    "preferred_courses": quals[:2],
+                    "comments": comment,
+                }
                 cur.execute(
-                    "SELECT id FROM faculty_preferences WHERE term_id = %s AND faculty_id = %s;",
+                    "SELECT id, encrypted_payload FROM faculty_preferences WHERE term_id = %s AND faculty_id = %s;",
                     (active_term_id, fid),
                 )
-                if not cur.fetchone():
+                existing_pref = cur.fetchone()
+                if not existing_pref:
                     pref_id = s.next_id("faculty_preferences")
-                    key_id, blob = s.encrypt_row(
-                        "faculty_preferences",
-                        pref_id,
-                        {
-                            "hard_unavailable_slots": [{"day_index": 4, "start_time": "16:00"}],
-                            "ranked_slot_preferences": [
-                                {"day_index": 0, "start_time": "08:00", "level": "Preferred", "rank": 1},
-                                {"day_index": 2, "start_time": "08:00", "level": "Preferred", "rank": 2},
-                            ],
-                            "preferred_courses": quals[:2],
-                            "comments": "Prefer morning blocks; no classes after 17:00.",
-                        },
-                    )
+                    key_id, blob = s.encrypt_row("faculty_preferences", pref_id, pref_payload)
                     cur.execute(
                         """
                         INSERT INTO faculty_preferences (id, term_id, faculty_id, submission_status, encryption_key_id, encrypted_payload)
@@ -427,16 +604,33 @@ def seed_database() -> dict[str, int]:
                         """,
                         (pref_id, active_term_id, fid, key_id, blob),
                     )
+                else:
+                    # Upgrade legacy uniform seed preferences while preserving any custom user edits
+                    pref_id = int(existing_pref["id"])
+                    old_pref = cipher.decrypt_json(
+                        bytes(existing_pref["encrypted_payload"]),
+                        context=EncryptionContext(table="faculty_preferences", column="encrypted_payload", record_id=pref_id),
+                    )
+                    if old_pref.get("comments") == "Prefer morning blocks; no classes after 17:00.":
+                        key_id, blob = s.encrypt_row("faculty_preferences", pref_id, pref_payload)
+                        cur.execute(
+                            "UPDATE faculty_preferences SET encryption_key_id = %s, encrypted_payload = %s WHERE id = %s;",
+                            (key_id, blob, pref_id),
+                        )
             counts["faculty"] = len(faculty_ids)
 
-            # 8. Rooms
+            # 8. Rooms (10 campus rooms across 4 buildings)
             rooms_spec = [
                 ("ICT Lab 1", "Computer Laboratory", 40, "ICT Building", ["40 PCs", "Projector"]),
                 ("ICT Lab 2", "Computer Laboratory", 35, "ICT Building", ["35 PCs", "Smart board"]),
+                ("ICT Lab 3", "Computer Laboratory", 40, "ICT Building", ["40 PCs", "Networking rack", "Projector"]),
                 ("ICT 203", "Lecture Room", 45, "ICT Building", ["Projector", "AC"]),
                 ("ICT 204", "Lecture Room", 45, "ICT Building", ["Projector", "AC"]),
-                ("ACAD 302", "Lecture Room", 50, "Academic Building", ["Projector"]),
-                ("Innovation Hub", "Flexible Space", 30, "Research Building", ["Collaboration pods"]),
+                ("ACAD 302", "Lecture Room", 50, "Academic Building", ["Projector", "Audio system"]),
+                ("ACAD 303", "Lecture Room", 45, "Academic Building", ["Projector", "Whiteboard"]),
+                ("CABA 201", "Lecture Room", 45, "Business Building", ["Projector", "AC"]),
+                ("CABA 202", "Lecture Room", 40, "Business Building", ["Whiteboard", "AC"]),
+                ("Innovation Hub", "Flexible Space", 30, "Research Building", ["Collaboration pods", "Interactive display"]),
             ]
             room_ids: dict[str, int] = {}
             for code, room_type, capacity, building, features in rooms_spec:
@@ -539,18 +733,47 @@ def seed_database() -> dict[str, int]:
                     )
             counts["policy_rules"] = len(policy_rules_spec)
 
-            # 10. Offerings, Meeting Requirements, Sample Solver Run & Draft Schedule Events
-            schedule_spec = [
-                ("IT 311", "Systems Analysis", "BSIT 3A", "Dr. Maria Santos", "ICT 204", 0, 0, "08:00", "09:30", "blue"),
-                ("CS 214", "Data Structures", "BSCS 2A", "Prof. Angelo Reyes", "ICT Lab 2", 0, 4, "10:00", "11:30", "teal"),
-                ("IT 325", "Web Systems", "BSIT 3A", "Prof. Liza Cruz", "ICT Lab 1", 1, 2, "09:00", "10:30", "violet"),
-                ("GE 108", "Ethics", "BSIT 2A", "Dr. Jose Ramos", "ACAD 302", 2, 0, "08:00", "09:30", "gold"),
-                ("CS 221", "Information Management", "BSCS 2A", "Dr. Maria Santos", "ICT 203", 2, 6, "11:00", "12:00", "blue"),
-                ("IT 412", "Capstone Project 1", "BSIT 4A", "Prof. Angelo Reyes", "Innovation Hub", 3, 10, "13:00", "15:00", "teal"),
-                ("IT 213", "Platform Technologies", "BSIT 2A", "Prof. Liza Cruz", "ICT Lab 2", 4, 4, "10:00", "11:30", "violet"),
+            # 10. Unscheduled Offerings & Meeting Requirements (pure inputs — no hardcoded times, rooms, or faculty)
+            # Tuple: (course_code, section_name, duration_minutes)
+            offerings_spec = [
+                # BSIT 1A
+                ("IT 101", "BSIT 1A", 90),
+                ("IT 102", "BSIT 1A", 90),
+                ("GE 104", "BSIT 1A", 90),
+                ("GE 105", "BSIT 1A", 90),
+                ("GE 108", "BSIT 1A", 90),
+                # BSIT 2A
+                ("IT 211", "BSIT 2A", 90),
+                ("IT 213", "BSIT 2A", 90),
+                ("CS 221", "BSIT 2A", 90),
+                ("GE 105", "BSIT 2A", 90),
+                ("GE 108", "BSIT 2A", 90),
+                # BSIT 3A
+                ("IT 311", "BSIT 3A", 90),
+                ("IT 312", "BSIT 3A", 90),
+                ("IT 325", "BSIT 3A", 90),
+                ("IT 411", "BSIT 3A", 90),
+                ("GE 104", "BSIT 3A", 90),
+                # BSIT 4A
+                ("IT 312", "BSIT 4A", 90),
+                ("IT 325", "BSIT 4A", 90),
+                ("IT 411", "BSIT 4A", 90),
+                ("IT 412", "BSIT 4A", 120),
+                # BSCS 2A
+                ("CS 211", "BSCS 2A", 90),
+                ("CS 214", "BSCS 2A", 90),
+                ("CS 215", "BSCS 2A", 90),
+                ("CS 221", "BSCS 2A", 90),
+                ("GE 104", "BSCS 2A", 90),
+                # BSA 2A
+                ("ACC 201", "BSA 2A", 90),
+                ("ACC 202", "BSA 2A", 90),
+                ("BA 201", "BSA 2A", 90),
+                ("GE 105", "BSA 2A", 90),
+                ("GE 108", "BSA 2A", 90),
             ]
             offering_ids: dict[tuple[str, str], tuple[int, int]] = {}
-            for course_code, _title, section_name, _fac, _room, _day, _slot, _st, _et, _color in schedule_spec:
+            for course_code, section_name, dur_minutes in offerings_spec:
                 cid = course_ids[course_code]
                 sid = section_ids[section_name]
                 cur.execute(
@@ -579,6 +802,7 @@ def seed_database() -> dict[str, int]:
                 existing_mr = cur.fetchone()
                 if existing_mr:
                     mrid = existing_mr["id"]
+                    cur.execute("UPDATE meeting_requirements SET duration_minutes = %s WHERE id = %s;", (dur_minutes, mrid))
                 else:
                     mrid = s.next_id("meeting_requirements")
                     key_id, blob = s.encrypt_row(
@@ -592,14 +816,53 @@ def seed_database() -> dict[str, int]:
                             id, offering_id, meeting_kind, weekly_count, duration_minutes,
                             modality, encryption_key_id, encrypted_payload
                         )
-                        VALUES (%s, %s, 'Combined', 1, 90, 'Onsite', %s, %s);
+                        VALUES (%s, %s, 'Combined', 1, %s, 'Onsite', %s, %s);
                         """,
-                        (mrid, oid, key_id, blob),
+                        (mrid, oid, dur_minutes, key_id, blob),
                     )
                 offering_ids[(course_code, section_name)] = (oid, mrid)
             counts["offerings"] = len(offering_ids)
 
-            # Frozen Schedule Instance + Seed Solver Run + Draft Version + Events
+            # 11. Room Unavailability / Planned Closures (must exist before solver runs)
+            room_closures_spec = [
+                ("ICT Lab 2", 2, "13:00", "17:00", "Maintenance", "Network infrastructure maintenance and laboratory rewiring."),
+                ("ACAD 302", 4, "15:00", "17:00", "InstitutionalEvent", "Weekly College of Arts & Sciences faculty assembly."),
+                ("Innovation Hub", 0, "13:00", "15:00", "InstitutionalEvent", "CCIT Research & Extension weekly colloquium."),
+            ]
+            cur.execute("SELECT COUNT(*) AS cnt FROM room_unavailability WHERE term_id = %s;", (active_term_id,))
+            existing_ru_cnt = int(cur.fetchone()["cnt"])
+            if existing_ru_cnt < len(room_closures_spec):
+                for r_code, d_idx, st_t, en_t, kind, reason in room_closures_spec:
+                    cur.execute(
+                        "SELECT id FROM room_unavailability WHERE term_id = %s AND room_id = %s;",
+                        (active_term_id, room_ids[r_code]),
+                    )
+                    if cur.fetchone():
+                        continue
+                    ru_id = s.next_id("room_unavailability")
+                    key_id, blob = s.encrypt_row(
+                        "room_unavailability",
+                        ru_id,
+                        {
+                            "day_index": d_idx,
+                            "start_time": st_t,
+                            "end_time": en_t,
+                            "date_range": {"start": "2026-08-17", "end": "2026-08-21"},
+                            "reason": reason,
+                        },
+                    )
+                    cur.execute(
+                        """
+                        INSERT INTO room_unavailability (
+                            id, term_id, room_id, reason_kind, encryption_key_id, encrypted_payload
+                        )
+                        VALUES (%s, %s, %s, %s, %s, %s);
+                        """,
+                        (ru_id, active_term_id, room_ids[r_code], kind, key_id, blob),
+                    )
+            counts["room_unavailability"] = len(room_closures_spec)
+
+            # 12. Frozen Schedule Instance + Solver-Generated Initial Baseline (OR-Tools CP-SAT + ALNS)
             input_hash = _sha256_json({"term": "AY2026-2027-S1", "offerings": sorted(offering_ids.keys())})
             cur.execute(
                 """
@@ -631,109 +894,302 @@ def seed_database() -> dict[str, int]:
 
             cur.execute("SELECT id FROM solver_runs WHERE run_code = 'SW-0842';")
             existing_run = cur.fetchone()
-            if existing_run:
-                run_id = existing_run["id"]
-            else:
-                run_id = s.next_id("solver_runs")
-                key_id, blob = s.encrypt_row(
-                    "solver_runs",
-                    run_id,
-                    {
-                        "termination_reason": "Seed pilot baseline run (0 hard conflicts)",
-                        "objective_components": {"unassigned_count": 0, "total_soft_penalty": 1284.0},
-                        "compute_profile": "8 vCPU · 16 GB",
+            run_id = int(existing_run["id"]) if existing_run else None
+
+            cur.execute(
+                "SELECT id FROM schedule_versions WHERE solver_run_id = %s AND state = 'Draft' LIMIT 1;",
+                (run_id,),
+            ) if run_id is not None else None
+            existing_ver = cur.fetchone() if run_id is not None else None
+
+            cur.execute(
+                "SELECT id FROM schedule_versions WHERE term_id = %s AND state = 'Published' LIMIT 1;",
+                (active_term_id,),
+            )
+            pub_ver = cur.fetchone()
+
+            need_solve = existing_run is None or existing_ver is None or pub_ver is None
+            if not need_solve and existing_ver is not None:
+                cur.execute("SELECT COUNT(*) AS cnt FROM schedule_events WHERE version_id = %s;", (existing_ver["id"],))
+                if int(cur.fetchone()["cnt"]) < len(offerings_spec):
+                    need_solve = True
+            if not need_solve and pub_ver is not None:
+                cur.execute("SELECT COUNT(*) AS cnt FROM schedule_events WHERE version_id = %s;", (pub_ver["id"],))
+                if int(cur.fetchone()["cnt"]) < len(offerings_spec):
+                    need_solve = True
+
+            if need_solve:
+                bundle = load_term_instance(
+                    cur,
+                    cipher,
+                    active_term_id,
+                    policy_id=policy_id,
+                    input_hash=input_hash,
+                    policy_hash=policy_hash,
+                )
+                builder = JointCPSATModelBuilder()
+                validator = IndependentScheduleValidator()
+                seed_checkpoints: list[tuple[int, float, str, float, float, int, str]] = []
+
+                def _record_seed_checkpoint(
+                    iteration: int,
+                    elapsed_seconds: float,
+                    operator: str,
+                    candidate_obj: float,
+                    best_obj: float,
+                    reward: int,
+                    message: str,
+                ) -> None:
+                    seed_checkpoints.append(
+                        (iteration, elapsed_seconds, operator, candidate_obj, best_obj, reward, message)
+                    )
+
+                incumbent = builder.solve(
+                    bundle.instance,
+                    time_limit_seconds=8.0,
+                    seed=42,
+                    num_workers=4,
+                )
+                if incumbent.status not in (SolverStatus.OPTIMAL, SolverStatus.FEASIBLE):
+                    raise RuntimeError(f"Seed solver failed to find feasible schedule: {incumbent.termination_reason}")
+
+                alns = AdaptiveALNSImprover(
+                    config=ALNSConfig(max_iterations=8, subproblem_time_limit_seconds=1.5),
+                    model_builder=builder,
+                    validator=validator,
+                )
+                outcome = alns.improve(
+                    bundle.instance,
+                    incumbent,
+                    remaining_time_seconds=8.0,
+                    seed=42,
+                    on_checkpoint=_record_seed_checkpoint,
+                )
+                val_report = validator.validate_schedule(bundle.instance, outcome.placements)
+                if not val_report.is_valid:
+                    raise RuntimeError(f"Seed solver output failed validation: {val_report.violations}")
+
+                run_payload = {
+                    "termination_reason": outcome.termination_reason,
+                    "best_bound": outcome.best_bound,
+                    "objective_components": {
+                        "unassigned_count": outcome.objective.unassigned_count,
+                        "relaxable_violations": outcome.objective.relaxable_violations,
+                        "moved_events": outcome.objective.moved_events,
+                        "faculty_preference_penalty": outcome.objective.faculty_preference_penalty,
+                        "fairness_penalty": outcome.objective.fairness_penalty,
+                        "gap_penalty": outcome.objective.gap_penalty,
+                        "room_use_penalty": outcome.objective.room_use_penalty,
+                        "student_load_penalty": outcome.objective.student_load_penalty,
+                        "total_weighted_penalty": outcome.objective.total_soft_penalty,
+                        "total_soft_penalty": outcome.objective.total_soft_penalty,
                     },
-                )
-                cur.execute(
-                    """
-                    INSERT INTO solver_runs (
-                        id, run_code, idempotency_key, term_id, instance_id, policy_version_id,
-                        algorithm, status, seed, allocated_time_seconds, solver_version,
-                        input_hash, policy_hash, validated_hard_conflicts, is_independently_validated,
-                        created_by, started_at, completed_at, encryption_key_id, encrypted_payload
+                    "compute_profile": "OR-Tools CP-SAT + Adaptive ALNS",
+                }
+                if run_id is None:
+                    run_id = s.next_id("solver_runs")
+                    r_key, r_blob = s.encrypt_row("solver_runs", run_id, run_payload)
+                    cur.execute(
+                        """
+                        INSERT INTO solver_runs (
+                            id, run_code, idempotency_key, term_id, instance_id, policy_version_id,
+                            algorithm, status, seed, allocated_time_seconds, solver_version,
+                            input_hash, policy_hash, validated_hard_conflicts, is_independently_validated,
+                            created_by, started_at, completed_at, encryption_key_id, encrypted_payload
+                        )
+                        VALUES (
+                            %s, 'SW-0842', 'seed-run-sw-0842', %s, %s, %s,
+                            'joint_cpsat_alns', %s, 42, 300, %s,
+                            %s, %s, %s, %s,
+                            %s, NOW(), NOW(), %s, %s
+                        );
+                        """,
+                        (
+                            run_id,
+                            active_term_id,
+                            instance_id,
+                            policy_id,
+                            outcome.status.value,
+                            outcome.solver_version,
+                            input_hash,
+                            policy_hash,
+                            val_report.hard_conflict_count,
+                            val_report.is_valid,
+                            user_ids["admin@prmsu.edu.ph"],
+                            r_key,
+                            r_blob,
+                        ),
                     )
-                    VALUES (
-                        %s, 'SW-0842', 'seed-run-sw-0842', %s, %s, %s,
-                        'joint_cpsat_alns', 'FEASIBLE', 42, 300, 'joint-v0.8.2',
-                        %s, %s, 0, TRUE,
-                        %s, NOW(), NOW(), %s, %s
-                    );
-                    """,
-                    (run_id, active_term_id, instance_id, policy_id, input_hash, policy_hash, user_ids["admin@prmsu.edu.ph"], key_id, blob),
-                )
-
-            cur.execute("SELECT id FROM schedule_versions WHERE solver_run_id = %s LIMIT 1;", (run_id,))
-            existing_ver = cur.fetchone()
-            if existing_ver:
-                version_id = existing_ver["id"]
-            else:
-                version_id = s.next_id("schedule_versions")
-                key_id, blob = s.encrypt_row(
-                    "schedule_versions",
-                    version_id,
-                    {"label": "AY 2026-2027 1st Sem · Seed Draft v1", "notes": "Encrypted pilot seed schedule"},
-                )
-                cur.execute(
-                    """
-                    INSERT INTO schedule_versions (
-                        id, term_id, solver_run_id, state, revision, is_hard_validated,
-                        created_by, encryption_key_id, encrypted_payload
+                else:
+                    r_key, r_blob = s.encrypt_row("solver_runs", run_id, run_payload)
+                    cur.execute(
+                        """
+                        UPDATE solver_runs
+                        SET instance_id = %s, status = %s, solver_version = %s,
+                            input_hash = %s, policy_hash = %s,
+                            validated_hard_conflicts = %s, is_independently_validated = %s,
+                            encryption_key_id = %s, encrypted_payload = %s
+                        WHERE id = %s;
+                        """,
+                        (
+                            instance_id,
+                            outcome.status.value,
+                            outcome.solver_version,
+                            input_hash,
+                            policy_hash,
+                            val_report.hard_conflict_count,
+                            val_report.is_valid,
+                            r_key,
+                            r_blob,
+                            run_id,
+                        ),
                     )
-                    VALUES (%s, %s, %s, 'Draft', 1, TRUE, %s, %s, %s);
-                    """,
-                    (version_id, active_term_id, run_id, user_ids["admin@prmsu.edu.ph"], key_id, blob),
-                )
 
-            cur.execute("SELECT COUNT(*) AS cnt FROM schedule_events WHERE version_id = %s;", (version_id,))
-            if cur.fetchone()["cnt"] == 0:
-                for course_code, title, section_name, fac_name, room_code, day_idx, start_slot, start_t, end_t, color in schedule_spec:
-                    oid, mrid = offering_ids[(course_code, section_name)]
-                    ev_id = s.next_id("schedule_events")
-                    key_id, blob = s.encrypt_row(
-                        "schedule_events",
-                        ev_id,
+                # Persist real solver checkpoints in run_metrics
+                cur.execute("DELETE FROM run_metrics WHERE solver_run_id = %s;", (run_id,))
+                for it, elapsed, op, cand_obj, best_obj, reward, msg in seed_checkpoints:
+                    mid = s.next_id("run_metrics")
+                    m_key, m_blob = s.encrypt_row(
+                        "run_metrics",
+                        mid,
                         {
-                            "course_code": course_code,
-                            "title": title,
-                            "section": section_name,
-                            "faculty_name": fac_name,
-                            "room_code": room_code,
-                            "start_time": start_t,
-                            "end_time": end_t,
-                            "color": color,
+                            "operator": op,
+                            "candidate_obj": cand_obj,
+                            "best_obj": best_obj,
+                            "reward": reward,
+                            "message": msg,
                         },
                     )
                     cur.execute(
                         """
-                        INSERT INTO schedule_events (
-                            id, version_id, offering_id, meeting_requirement_id,
-                            faculty_id, room_id, day_index, start_slot, duration_slots,
-                            is_pinned, is_unassigned, encryption_key_id, encrypted_payload
+                        INSERT INTO run_metrics (
+                            id, solver_run_id, iteration, elapsed_seconds, encryption_key_id, encrypted_payload
                         )
-                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 3, FALSE, FALSE, %s, %s);
+                        VALUES (%s, %s, %s, %s, %s, %s);
                         """,
-                        (
-                            ev_id,
-                            version_id,
-                            oid,
-                            mrid,
-                            faculty_ids[fac_name],
-                            room_ids[room_code],
-                            day_idx,
-                            start_slot,
-                            key_id,
-                            blob,
-                        ),
+                        (mid, run_id, it, elapsed, m_key, m_blob),
                     )
-            counts["schedule_events"] = len(schedule_spec)
+                counts["run_metrics"] = len(seed_checkpoints)
 
-            # 11. Initial Audit Events (matching dashboardData.ts)
+                def _persist_solver_events(target_version_id: int) -> None:
+                    cur.execute("DELETE FROM schedule_events WHERE version_id = %s;", (target_version_id,))
+                    for p in outcome.placements:
+                        meta = bundle.meeting_meta.get(p.meeting_id, {})
+                        room_info = bundle.room_meta.get(p.room_id, {}) if p.room_id is not None else {}
+                        fac_info = bundle.faculty_meta.get(p.faculty_id, {}) if p.faculty_id is not None else {}
+                        dur_slots = int(meta.get("duration_slots", 3))
+                        start_t = time_from_slot(p.start_slot) if p.start_slot is not None else None
+                        end_t = end_time_from_start(start_t, dur_slots) if start_t else None
+
+                        ev_id = s.next_id("schedule_events")
+                        e_key, e_blob = s.encrypt_row(
+                            "schedule_events",
+                            ev_id,
+                            {
+                                "course_code": meta.get("course_code", ""),
+                                "title": meta.get("title", ""),
+                                "section": meta.get("section", ""),
+                                "faculty_name": fac_info.get("full_name", "Unassigned"),
+                                "room_code": room_info.get("code", "TBA"),
+                                "start_time": start_t,
+                                "end_time": end_t,
+                                "color": meta.get("color", "blue"),
+                            },
+                        )
+                        cur.execute(
+                            """
+                            INSERT INTO schedule_events (
+                                id, version_id, offering_id, meeting_requirement_id,
+                                faculty_id, room_id, day_index, start_slot, duration_slots,
+                                is_pinned, is_unassigned, encryption_key_id, encrypted_payload
+                            )
+                            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, FALSE, %s, %s, %s);
+                            """,
+                            (
+                                ev_id,
+                                target_version_id,
+                                meta.get("offering_id"),
+                                meta.get("mr_id"),
+                                p.faculty_id,
+                                p.room_id,
+                                p.day_index,
+                                p.start_slot,
+                                dur_slots,
+                                p.is_unassigned,
+                                e_key,
+                                e_blob,
+                            ),
+                        )
+
+                if existing_ver:
+                    version_id = int(existing_ver["id"])
+                else:
+                    version_id = s.next_id("schedule_versions")
+                    v_key, v_blob = s.encrypt_row(
+                        "schedule_versions",
+                        version_id,
+                        {
+                            "label": "AY 2026-2027 1st Sem · Draft v1 (SW-0842)",
+                            "notes": outcome.termination_reason,
+                            "total_penalty": outcome.objective.total_soft_penalty,
+                        },
+                    )
+                    cur.execute(
+                        """
+                        INSERT INTO schedule_versions (
+                            id, term_id, solver_run_id, state, revision, is_hard_validated,
+                            created_by, encryption_key_id, encrypted_payload
+                        )
+                        VALUES (%s, %s, %s, 'Draft', 1, %s, %s, %s, %s);
+                        """,
+                        (version_id, active_term_id, run_id, val_report.is_valid, user_ids["admin@prmsu.edu.ph"], v_key, v_blob),
+                    )
+                _persist_solver_events(version_id)
+
+                if pub_ver:
+                    pub_version_id = int(pub_ver["id"])
+                else:
+                    pub_version_id = s.next_id("schedule_versions")
+                    pv_key, pv_blob = s.encrypt_row(
+                        "schedule_versions",
+                        pub_version_id,
+                        {
+                            "label": "AY 2026-2027 1st Sem · Published Baseline",
+                            "notes": outcome.termination_reason,
+                            "total_penalty": outcome.objective.total_soft_penalty,
+                        },
+                    )
+                    cur.execute(
+                        """
+                        INSERT INTO schedule_versions (
+                            id, term_id, solver_run_id, state, revision, is_hard_validated,
+                            created_by, published_at, encryption_key_id, encrypted_payload
+                        )
+                        VALUES (%s, %s, %s, 'Published', 1, %s, %s, NOW(), %s, %s);
+                        """,
+                        (pub_version_id, active_term_id, run_id, val_report.is_valid, user_ids["admin@prmsu.edu.ph"], pv_key, pv_blob),
+                    )
+                    cur.execute(
+                        "UPDATE terms SET official_version_id = %s WHERE id = %s AND official_version_id IS NULL;",
+                        (pub_version_id, active_term_id),
+                    )
+                _persist_solver_events(pub_version_id)
+                counts["schedule_events"] = len(outcome.placements)
+            else:
+                assert existing_ver is not None and pub_ver is not None and run_id is not None
+                version_id = int(existing_ver["id"])
+                pub_version_id = int(pub_ver["id"])
+                cur.execute("SELECT COUNT(*) AS cnt FROM run_metrics WHERE solver_run_id = %s;", (run_id,))
+                counts["run_metrics"] = int(cur.fetchone()["cnt"])
+                counts["schedule_events"] = len(offerings_spec)
+
+            # 13. Initial Audit Events (matching dashboardData.ts)
             cur.execute("SELECT COUNT(*) AS cnt FROM audit_events WHERE term_id = %s;", (active_term_id,))
             if cur.fetchone()["cnt"] == 0:
                 audit_spec = [
                     ("coordinator@prmsu.edu.ph", "Maria Reyes", "MR", "Review", "SUBMIT_REVIEW", "schedule_version", str(version_id), "Submitted BSIT schedule for department review"),
                     ("admin@prmsu.edu.ph", "Admin Scheduler", "AS", "Policy", "APPROVE_POLICY", "policy", str(policy_id), "Approved policy snapshot POL-2026-1.4"),
-                    ("admin@prmsu.edu.ph", "SchedWeave", "SW", "System", "VALIDATE_SCHEDULE", "solver_run", str(run_id), "Completed independent hard-constraint validation"),
+                    ("admin@prmsu.edu.ph", "SchedWeave", "SW", "System", "VALIDATE_SCHEDULE", "solver_run", str(run_id), "Completed independent hard-constraint validation on solver-generated baseline"),
                     ("msantos@prmsu.edu.ph", "Dr. Maria Santos", "MS", "Faculty", "UPDATE_PREFERENCES", "faculty_preferences", str(faculty_ids["Dr. Maria Santos"]), "Submitted encrypted faculty availability preferences"),
                 ]
                 prev_hash = "0" * 64
@@ -759,145 +1215,6 @@ def seed_database() -> dict[str, int]:
                     )
                     prev_hash = new_hash
             counts["audit_events"] = 4
-
-            # 12. Room Unavailability / Planned Closures
-            cur.execute("SELECT COUNT(*) AS cnt FROM room_unavailability WHERE term_id = %s;", (active_term_id,))
-            if cur.fetchone()["cnt"] == 0:
-                ru_id = s.next_id("room_unavailability")
-                key_id, blob = s.encrypt_row(
-                    "room_unavailability",
-                    ru_id,
-                    {
-                        "day_index": 2,
-                        "start_time": "13:00",
-                        "end_time": "17:00",
-                        "date_range": {"start": "2026-08-17", "end": "2026-08-21"},
-                        "reason": "Network infrastructure maintenance and laboratory rewiring.",
-                    },
-                )
-                cur.execute(
-                    """
-                    INSERT INTO room_unavailability (
-                        id, term_id, room_id, reason_kind, encryption_key_id, encrypted_payload
-                    )
-                    VALUES (%s, %s, %s, 'Maintenance', %s, %s);
-                    """,
-                    (ru_id, active_term_id, room_ids["ICT Lab 2"], key_id, blob),
-                )
-            counts["room_unavailability"] = 1
-
-            # 13. Solver Run Metrics Trace (for Generation Monitor & Analytics Objective Trace)
-            cur.execute("SELECT COUNT(*) AS cnt FROM run_metrics WHERE solver_run_id = %s;", (run_id,))
-            if cur.fetchone()["cnt"] == 0:
-                trace_spec = [
-                    (1, 4.2, "cp_sat_initial", 2840.0, 2840.0, 0, "Input and policy hashes verified; CP-SAT initial feasible incumbent found"),
-                    (18, 16.5, "room_bottleneck_destroy", 2520.0, 2520.0, 3, "Pre-solve sanity checks passed; reduced lab congestion"),
-                    (42, 34.0, "faculty_load_rebalance", 2290.0, 2290.0, 4, "Balanced CCIT faculty contact loads"),
-                    (68, 52.8, "gap_compaction_destroy", 2140.0, 2140.0, 2, "Reduced idle-time gaps across BSIT 3A"),
-                    (96, 78.4, "preference_swap", 1910.0, 1910.0, 5, "Valid incumbent found · 0 hard conflicts"),
-                    (124, 108.1, "section_day_spread", 1840.0, 1840.0, 2, "Smoothed section daily contact hours"),
-                    (152, 138.6, "room_bottleneck_destroy", 1675.0, 1675.0, 4, "Eliminated building transition penalties"),
-                    (180, 169.0, "preference_swap", 1612.0, 1612.0, 3, "Matched ranked morning slots for senior faculty"),
-                    (208, 202.3, "faculty_load_rebalance", 1498.0, 1498.0, 4, "Improved MAD workload fairness metric"),
-                    (236, 236.5, "gap_compaction_destroy", 1465.0, 1465.0, 2, "Compacted Wednesday schedule blocks"),
-                    (260, 268.0, "room_bottleneck_destroy", 1392.0, 1392.0, 5, "New global best · reward 5"),
-                    (284, 304.2, "preference_swap", 1344.0, 1344.0, 3, "Refined afternoon laboratory placements"),
-                    (298, 342.7, "section_day_spread", 1318.0, 1318.0, 2, "Verified hard constraints across all sections"),
-                    (306, 375.1, "room_bottleneck_destroy", 1296.0, 1296.0, 3, "Room bottleneck destroy improved incumbent by 1.7%"),
-                    (312, 402.0, "final_validation", 1284.0, 1284.0, 5, "Independent hard-constraint validator confirmed 0 conflicts"),
-                ]
-                for it, elapsed, op, cand_obj, best_obj, reward, msg in trace_spec:
-                    mid = s.next_id("run_metrics")
-                    key_id, blob = s.encrypt_row(
-                        "run_metrics",
-                        mid,
-                        {
-                            "operator": op,
-                            "candidate_obj": cand_obj,
-                            "best_obj": best_obj,
-                            "reward": reward,
-                            "message": msg,
-                        },
-                    )
-                    cur.execute(
-                        """
-                        INSERT INTO run_metrics (
-                            id, solver_run_id, iteration, elapsed_seconds, encryption_key_id, encrypted_payload
-                        )
-                        VALUES (%s, %s, %s, %s, %s, %s);
-                        """,
-                        (mid, run_id, it, elapsed, key_id, blob),
-                    )
-            counts["run_metrics"] = 15
-
-            # 14. Published Baseline Schedule Version (so official/published comparison & repair baseline exist)
-            cur.execute(
-                "SELECT id FROM schedule_versions WHERE term_id = %s AND state = 'Published' LIMIT 1;",
-                (active_term_id,),
-            )
-            pub_ver = cur.fetchone()
-            if pub_ver:
-                pub_version_id = int(pub_ver["id"])
-            else:
-                pub_version_id = s.next_id("schedule_versions")
-                key_id, blob = s.encrypt_row(
-                    "schedule_versions",
-                    pub_version_id,
-                    {"label": "AY 2026-2027 1st Sem · Published Baseline", "notes": "Baseline approved term schedule"},
-                )
-                cur.execute(
-                    """
-                    INSERT INTO schedule_versions (
-                        id, term_id, solver_run_id, state, revision, is_hard_validated,
-                        created_by, published_at, encryption_key_id, encrypted_payload
-                    )
-                    VALUES (%s, %s, %s, 'Published', 1, TRUE, %s, NOW(), %s, %s);
-                    """,
-                    (pub_version_id, active_term_id, run_id, user_ids["admin@prmsu.edu.ph"], key_id, blob),
-                )
-                for course_code, title, section_name, fac_name, room_code, day_idx, start_slot, start_t, end_t, color in schedule_spec:
-                    oid, mrid = offering_ids[(course_code, section_name)]
-                    ev_id = s.next_id("schedule_events")
-                    key_id, blob = s.encrypt_row(
-                        "schedule_events",
-                        ev_id,
-                        {
-                            "course_code": course_code,
-                            "title": title,
-                            "section": section_name,
-                            "faculty_name": fac_name,
-                            "room_code": room_code,
-                            "start_time": start_t,
-                            "end_time": end_t,
-                            "color": color,
-                        },
-                    )
-                    cur.execute(
-                        """
-                        INSERT INTO schedule_events (
-                            id, version_id, offering_id, meeting_requirement_id,
-                            faculty_id, room_id, day_index, start_slot, duration_slots,
-                            is_pinned, is_unassigned, encryption_key_id, encrypted_payload
-                        )
-                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 3, FALSE, FALSE, %s, %s);
-                        """,
-                        (
-                            ev_id,
-                            pub_version_id,
-                            oid,
-                            mrid,
-                            faculty_ids[fac_name],
-                            room_ids[room_code],
-                            day_idx,
-                            start_slot,
-                            key_id,
-                            blob,
-                        ),
-                    )
-                cur.execute(
-                    "UPDATE terms SET official_version_id = %s WHERE id = %s AND official_version_id IS NULL;",
-                    (pub_version_id, active_term_id),
-                )
 
             # 15. Department Review Record
             cur.execute("SELECT COUNT(*) AS cnt FROM reviews_approvals WHERE schedule_version_id = %s;", (version_id,))
@@ -1121,6 +1438,54 @@ def seed_database() -> dict[str, int]:
     return counts
 
 
+def reset_and_seed_database() -> dict[str, int]:
+    """Truncate seeded domain tables (preserving schema) and re-populate realistic pilot data."""
+    apply_migrations()
+    with db_session() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                TRUNCATE TABLE
+                    notifications,
+                    benchmark_results,
+                    experiments,
+                    infeasibility_diagnostics,
+                    faculty_change_requests,
+                    reviews_approvals,
+                    repair_changes,
+                    disruptions,
+                    run_metrics,
+                    schedule_events,
+                    schedule_versions,
+                    solver_runs,
+                    schedule_instances,
+                    room_unavailability,
+                    meeting_requirements,
+                    offerings,
+                    policy_rules,
+                    policies,
+                    faculty_preferences,
+                    faculty_qualifications,
+                    faculty,
+                    rooms,
+                    sections,
+                    courses,
+                    programs,
+                    academic_days,
+                    terms,
+                    audit_events
+                RESTART IDENTITY CASCADE;
+                """
+            )
+    return seed_database()
+
+
 if __name__ == "__main__":
-    summary = seed_database()
-    print("Seeded encrypted PRMSU Sta. Cruz pilot data:", summary)
+    import sys
+
+    if "--reset" in sys.argv:
+        summary = reset_and_seed_database()
+        print("Reset & re-seeded realistic PRMSU Sta. Cruz pilot data:", summary)
+    else:
+        summary = seed_database()
+        print("Seeded encrypted PRMSU Sta. Cruz pilot data:", summary)

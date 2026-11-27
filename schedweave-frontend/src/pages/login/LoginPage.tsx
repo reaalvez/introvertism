@@ -4,7 +4,7 @@ import type { LoginCredentials } from "@/types/auth";
 import type { PageId } from "@/types/navigation";
 
 type LoginPageProps = {
-  onLogin: (credentials: LoginCredentials) => void;
+  onLogin: (credentials: LoginCredentials) => Promise<void>;
   redirectedFrom?: PageId | null;
 };
 

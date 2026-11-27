@@ -1,4 +1,6 @@
+import { useEffect, useState } from "react";
 import { Bell, ChevronDown, LogOut, Menu, Search } from "lucide-react";
+import { fetchTerms } from "@/api/terms";
 import type { AuthUser } from "@/types/auth";
 
 type TopbarProps = {
@@ -8,6 +10,28 @@ type TopbarProps = {
 };
 
 export function Topbar({ user, onOpenMobile, onLogout }: TopbarProps) {
+  const [activeTermLabel, setActiveTermLabel] = useState(
+    "AY 2026–2027 · 1st Semester",
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchTerms()
+      .then((terms) => {
+        if (cancelled) return;
+        const active = terms.find((t) => t.is_active) ?? terms[0];
+        if (active) {
+          setActiveTermLabel(`${active.label} · ${active.semester}`);
+        }
+      })
+      .catch(() => {
+        // Keep default display label if request fails.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   return (
     <header className="topbar">
       <button
@@ -20,7 +44,7 @@ export function Topbar({ user, onOpenMobile, onLogout }: TopbarProps) {
       </button>
       <div className="term-context">
         <span>Active term</span>
-        <strong>AY 2026–2027 · First Semester</strong>
+        <strong>{activeTermLabel}</strong>
         <ChevronDown size={14} />
       </div>
       <div className="top-actions">

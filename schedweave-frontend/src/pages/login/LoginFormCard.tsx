@@ -1,14 +1,16 @@
-import { useState, type FormEvent } from "react";
-import { ArrowRight, Lock } from "lucide-react";
+import { useEffect, useState, type FormEvent } from "react";
+import { ArrowRight, Lock, ShieldCheck } from "lucide-react";
+import { fetchDatabaseHealth, fetchHealth } from "@/api/health";
 import { Button } from "@/components/ui/Button";
 import { Select } from "@/components/ui/Select";
 import { ROLE_DEFAULT_EMAILS, ROLES } from "@/config/roles";
+import { ApiError } from "@/lib/apiClient";
 import type { LoginCredentials } from "@/types/auth";
 import type { PageId } from "@/types/navigation";
 import type { Role } from "@/types/role";
 
 type LoginFormCardProps = {
-  onLogin: (credentials: LoginCredentials) => void;
+  onLogin: (credentials: LoginCredentials) => Promise<void>;
   redirectedFrom?: PageId | null;
 };
 
@@ -18,8 +20,30 @@ export function LoginFormCard({
 }: LoginFormCardProps) {
   const [role, setRole] = useState<Role>("Administrator");
   const [email, setEmail] = useState(ROLE_DEFAULT_EMAILS.Administrator);
-  const [password, setPassword] = useState("prototype");
+  const [password, setPassword] = useState("SchedWeave!2026");
+  const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [backendStatus, setBackendStatus] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    Promise.all([fetchHealth(), fetchDatabaseHealth()])
+      .then(([appHealth, dbHealth]) => {
+        if (cancelled) return;
+        const dbLabel =
+          dbHealth.status === "ok"
+            ? `PostgreSQL (${dbHealth.database ?? "connected"})`
+            : "PostgreSQL offline";
+        setBackendStatus(`${appHealth.encryption} · ${dbLabel}`);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setBackendStatus("Backend API offline (start FastAPI on port 8000)");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const handleRoleChange = (nextValue: string) => {
     const nextRole = nextValue as Role;
@@ -28,7 +52,7 @@ export function LoginFormCard({
     setError(null);
   };
 
-  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
 
     const trimmedEmail = email.trim();
@@ -43,7 +67,18 @@ export function LoginFormCard({
     }
 
     setError(null);
-    onLogin({ email: trimmedEmail, role });
+    setSubmitting(true);
+    try {
+      await onLogin({ email: trimmedEmail, password, role });
+    } catch (err) {
+      if (err instanceof ApiError) {
+        setError(err.message);
+      } else {
+        setError("Sign in failed. Verify your credentials and backend connection.");
+      }
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -90,7 +125,7 @@ export function LoginFormCard({
           />
         </label>
         <Select
-          label="Prototype role"
+          label="Quick-fill seeded account"
           value={role}
           onChange={handleRoleChange}
         >
@@ -100,11 +135,19 @@ export function LoginFormCard({
             </option>
           ))}
         </Select>
-        <Button type="submit">
-          Sign in to workspace <ArrowRight size={16} />
+        <Button type="submit" disabled={submitting}>
+          {submitting ? "Signing in…" : "Sign in to workspace"}{" "}
+          <ArrowRight size={16} />
         </Button>
         <small>
-          Role-based access controls are enforced per authenticated session.
+          {backendStatus ? (
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+              <ShieldCheck size={13} />
+              {backendStatus}
+            </span>
+          ) : (
+            "Role-based access controls are enforced per authenticated session."
+          )}
         </small>
       </form>
     </section>

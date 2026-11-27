@@ -1,6 +1,7 @@
 import type { Role } from "@/types/role";
 
 export type AuthUser = {
+  userId?: number;
   email: string;
   role: Role;
   displayName: string;
@@ -9,5 +10,6 @@ export type AuthUser = {
 
 export type LoginCredentials = {
   email: string;
-  role: Role;
+  password: string;
+  role?: Role;
 };

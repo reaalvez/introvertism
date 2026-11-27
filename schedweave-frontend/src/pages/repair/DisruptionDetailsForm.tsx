@@ -1,30 +1,81 @@
 import { Select } from "@/components/ui/Select";
+import { WEEKDAYS } from "@/config/calendar";
 
-export function DisruptionDetailsForm() {
+type DisruptionDetailsFormProps = {
+  disruptionType: string;
+  affectedResourceId: number;
+  notes: string;
+  rooms: readonly { id: number; code: string }[];
+  faculty: readonly { id: number; full_name: string }[];
+  onDisruptionTypeChange: (value: string) => void;
+  onAffectedResourceChange: (value: number) => void;
+  onNotesChange: (value: string) => void;
+};
+
+export function DisruptionDetailsForm({
+  disruptionType,
+  affectedResourceId,
+  notes,
+  rooms,
+  faculty,
+  onDisruptionTypeChange,
+  onAffectedResourceChange,
+  onNotesChange,
+}: DisruptionDetailsFormProps) {
   return (
     <div className="stack-form">
-      <Select label="Disruption type">
-        <option>Room unavailable</option>
-        <option>Faculty unavailable</option>
-        <option>Slot blocked</option>
-        <option>Section added</option>
+      <Select
+        label="Disruption type"
+        value={disruptionType}
+        onChange={onDisruptionTypeChange}
+      >
+        <option value="RoomClosure">Room unavailable / closure</option>
+        <option value="FacultyUnavailable">Faculty unavailable</option>
+        <option value="SlotBlocked">Day / slot blocked</option>
       </Select>
-      <Select label="Affected resource">
-        <option>ICT Lab 2</option>
-      </Select>
-      <div className="form-grid">
-        <label>
-          <span>Effective from</span>
-          <input type="date" defaultValue="2026-08-17" />
-        </label>
-        <label>
-          <span>Until</span>
-          <input type="date" defaultValue="2026-08-21" />
-        </label>
-      </div>
+      {disruptionType === "RoomClosure" ? (
+        <Select
+          label="Affected room"
+          value={String(affectedResourceId)}
+          onChange={(val) => onAffectedResourceChange(Number(val))}
+        >
+          {rooms.map((r) => (
+            <option key={r.id} value={r.id}>
+              {r.code}
+            </option>
+          ))}
+        </Select>
+      ) : disruptionType === "FacultyUnavailable" ? (
+        <Select
+          label="Affected faculty"
+          value={String(affectedResourceId)}
+          onChange={(val) => onAffectedResourceChange(Number(val))}
+        >
+          {faculty.map((f) => (
+            <option key={f.id} value={f.id}>
+              {f.full_name}
+            </option>
+          ))}
+        </Select>
+      ) : (
+        <Select
+          label="Blocked teaching day"
+          value={String(affectedResourceId)}
+          onChange={(val) => onAffectedResourceChange(Number(val))}
+        >
+          {WEEKDAYS.map((day, idx) => (
+            <option key={day} value={idx}>
+              {day}
+            </option>
+          ))}
+        </Select>
+      )}
       <label>
         <span>Reason</span>
-        <textarea defaultValue="Network infrastructure maintenance and laboratory rewiring." />
+        <textarea
+          value={notes}
+          onChange={(e) => onNotesChange(e.target.value)}
+        />
       </label>
     </div>
   );

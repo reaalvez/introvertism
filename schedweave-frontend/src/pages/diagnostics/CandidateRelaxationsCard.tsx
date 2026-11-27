@@ -1,8 +1,16 @@
 import { CircleHelp } from "lucide-react";
+import type { ApiDiagnosticSummary } from "@/api/operations";
 import { Card } from "@/components/ui/Card";
-import { CANDIDATE_RELAXATIONS } from "@/data/diagnosticsData";
 
-export function CandidateRelaxationsCard() {
+type CandidateRelaxationsCardProps = {
+  relaxations: ApiDiagnosticSummary["candidate_relaxations"];
+  onEvaluate: (title: string) => void;
+};
+
+export function CandidateRelaxationsCard({
+  relaxations,
+  onEvaluate,
+}: CandidateRelaxationsCardProps) {
   return (
     <Card>
       <div className="card-head">
@@ -12,7 +20,7 @@ export function CandidateRelaxationsCard() {
         </div>
       </div>
       <div className="relaxations">
-        {CANDIDATE_RELAXATIONS.map((item, index) => (
+        {relaxations.map((item, index) => (
           <div key={item.title}>
             <span>{index + 1}</span>
             <div>
@@ -20,16 +28,22 @@ export function CandidateRelaxationsCard() {
               <p>{item.effect}</p>
               <small>{item.impact}</small>
             </div>
-            <button className="link">Evaluate</button>
+            <button
+              type="button"
+              className="link"
+              onClick={() => onEvaluate(item.title)}
+            >
+              Evaluate
+            </button>
           </div>
         ))}
       </div>
       <div className="proof-note">
         <CircleHelp size={18} />
         <p>
-          <strong>What this result means</strong>This run proves infeasibility
-          only for the exact frozen model. Suggestions are candidate relaxations
-          and require institutional review.
+          <strong>What this result means</strong>This diagnostic evaluates the
+          exact frozen snapshot and policy rules. Candidate relaxations require
+          explicit institutional review before applying.
         </p>
       </div>
     </Card>

@@ -1,0 +1,42 @@
+[build-system]
+requires = ["setuptools>=69.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "schedweave-backend"
+version = "0.1.0"
+description = "Full-scale FastAPI + PostgreSQL + AES-256-GCM backend for SchedWeave (PRMSU Sta. Cruz)"
+readme = "README.md"
+requires-python = ">=3.13"
+dependencies = [
+  "cryptography>=44.0.0",
+  "fastapi[standard]>=0.115.0",
+  "psycopg[binary]>=3.2.0",
+  "pydantic>=2.10.0",
+  "pydantic-settings>=2.7.0",
+  "python-dotenv>=1.0.1",
+  "uvicorn>=0.34.0",
+]
+
+[project.optional-dependencies]
+dev = [
+  "httpx>=0.28.0",
+  "pytest>=8.3.0",
+  "ruff>=0.9.0",
+]
+solver = [
+  "ortools>=9.11.0",
+  "openpyxl>=3.1.5",
+]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["app*"]
+
+[tool.ruff]
+target-version = "py313"
+line-length = 100
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]

@@ -339,12 +339,14 @@ def seed_database() -> dict[str, int]:
                     section_ids[name] = sid
             counts["sections"] = len(section_ids)
 
-            # 7. Faculty, Qualifications & Encrypted Preferences (matching mockData.ts)
+            # 7. Faculty, Qualifications & Encrypted Preferences
             faculty_spec = [
                 ("EMP-001", "Dr. Maria Santos", "MS", "CCIT", "msantos@prmsu.edu.ph", 21.0, "Available", ["IT 311", "CS 221", "IT 325", "IT 412"]),
                 ("EMP-002", "Prof. Angelo Reyes", "AR", "CCIT", None, 18.0, "Available", ["CS 214", "IT 412", "CS 221"]),
                 ("EMP-003", "Prof. Liza Cruz", "LC", "CCIT", None, 18.0, "Limited", ["IT 325", "IT 213", "IT 311"]),
                 ("EMP-004", "Dr. Jose Ramos", "JR", "GE", None, 18.0, "Available", ["GE 108"]),
+                ("EMP-005", "Prof. Patricia Flores", "PF", "CCIT", None, 21.0, "Available", ["IT 311", "IT 325", "IT 213"]),
+                ("EMP-006", "Prof. Carlo Garcia", "CG", "CABA", None, 18.0, "Available", ["GE 108", "CS 221"]),
             ]
             faculty_ids: dict[str, int] = {}
             for emp_code, full_name, initials, dept_code, email, max_units, avail_status, quals in faculty_spec:
@@ -755,6 +757,364 @@ def seed_database() -> dict[str, int]:
                     )
                     prev_hash = new_hash
             counts["audit_events"] = 4
+
+            # 12. Room Unavailability / Planned Closures
+            cur.execute("SELECT COUNT(*) AS cnt FROM room_unavailability WHERE term_id = %s;", (active_term_id,))
+            if cur.fetchone()["cnt"] == 0:
+                ru_id = s.next_id("room_unavailability")
+                key_id, blob = s.encrypt_row(
+                    "room_unavailability",
+                    ru_id,
+                    {
+                        "day_index": 2,
+                        "start_time": "13:00",
+                        "end_time": "17:00",
+                        "date_range": {"start": "2026-08-17", "end": "2026-08-21"},
+                        "reason": "Network infrastructure maintenance and laboratory rewiring.",
+                    },
+                )
+                cur.execute(
+                    """
+                    INSERT INTO room_unavailability (
+                        id, term_id, room_id, reason_kind, encryption_key_id, encrypted_payload
+                    )
+                    VALUES (%s, %s, %s, 'Maintenance', %s, %s);
+                    """,
+                    (ru_id, active_term_id, room_ids["ICT Lab 2"], key_id, blob),
+                )
+            counts["room_unavailability"] = 1
+
+            # 13. Solver Run Metrics Trace (for Generation Monitor & Analytics Objective Trace)
+            cur.execute("SELECT COUNT(*) AS cnt FROM run_metrics WHERE solver_run_id = %s;", (run_id,))
+            if cur.fetchone()["cnt"] == 0:
+                trace_spec = [
+                    (1, 4.2, "cp_sat_initial", 2840.0, 2840.0, 0, "Input and policy hashes verified; CP-SAT initial feasible incumbent found"),
+                    (18, 16.5, "room_bottleneck_destroy", 2520.0, 2520.0, 3, "Pre-solve sanity checks passed; reduced lab congestion"),
+                    (42, 34.0, "faculty_load_rebalance", 2290.0, 2290.0, 4, "Balanced CCIT faculty contact loads"),
+                    (68, 52.8, "gap_compaction_destroy", 2140.0, 2140.0, 2, "Reduced idle-time gaps across BSIT 3A"),
+                    (96, 78.4, "preference_swap", 1910.0, 1910.0, 5, "Valid incumbent found · 0 hard conflicts"),
+                    (124, 108.1, "section_day_spread", 1840.0, 1840.0, 2, "Smoothed section daily contact hours"),
+                    (152, 138.6, "room_bottleneck_destroy", 1675.0, 1675.0, 4, "Eliminated building transition penalties"),
+                    (180, 169.0, "preference_swap", 1612.0, 1612.0, 3, "Matched ranked morning slots for senior faculty"),
+                    (208, 202.3, "faculty_load_rebalance", 1498.0, 1498.0, 4, "Improved MAD workload fairness metric"),
+                    (236, 236.5, "gap_compaction_destroy", 1465.0, 1465.0, 2, "Compacted Wednesday schedule blocks"),
+                    (260, 268.0, "room_bottleneck_destroy", 1392.0, 1392.0, 5, "New global best · reward 5"),
+                    (284, 304.2, "preference_swap", 1344.0, 1344.0, 3, "Refined afternoon laboratory placements"),
+                    (298, 342.7, "section_day_spread", 1318.0, 1318.0, 2, "Verified hard constraints across all sections"),
+                    (306, 375.1, "room_bottleneck_destroy", 1296.0, 1296.0, 3, "Room bottleneck destroy improved incumbent by 1.7%"),
+                    (312, 402.0, "final_validation", 1284.0, 1284.0, 5, "Independent hard-constraint validator confirmed 0 conflicts"),
+                ]
+                for it, elapsed, op, cand_obj, best_obj, reward, msg in trace_spec:
+                    mid = s.next_id("run_metrics")
+                    key_id, blob = s.encrypt_row(
+                        "run_metrics",
+                        mid,
+                        {
+                            "operator": op,
+                            "candidate_obj": cand_obj,
+                            "best_obj": best_obj,
+                            "reward": reward,
+                            "message": msg,
+                        },
+                    )
+                    cur.execute(
+                        """
+                        INSERT INTO run_metrics (
+                            id, solver_run_id, iteration, elapsed_seconds, encryption_key_id, encrypted_payload
+                        )
+                        VALUES (%s, %s, %s, %s, %s, %s);
+                        """,
+                        (mid, run_id, it, elapsed, key_id, blob),
+                    )
+            counts["run_metrics"] = 15
+
+            # 14. Published Baseline Schedule Version (so official/published comparison & repair baseline exist)
+            cur.execute(
+                "SELECT id FROM schedule_versions WHERE term_id = %s AND state = 'Published' LIMIT 1;",
+                (active_term_id,),
+            )
+            pub_ver = cur.fetchone()
+            if pub_ver:
+                pub_version_id = int(pub_ver["id"])
+            else:
+                pub_version_id = s.next_id("schedule_versions")
+                key_id, blob = s.encrypt_row(
+                    "schedule_versions",
+                    pub_version_id,
+                    {"label": "AY 2026-2027 1st Sem · Published Baseline", "notes": "Baseline approved term schedule"},
+                )
+                cur.execute(
+                    """
+                    INSERT INTO schedule_versions (
+                        id, term_id, solver_run_id, state, revision, is_hard_validated,
+                        created_by, published_at, encryption_key_id, encrypted_payload
+                    )
+                    VALUES (%s, %s, %s, 'Published', 1, TRUE, %s, NOW(), %s, %s);
+                    """,
+                    (pub_version_id, active_term_id, run_id, user_ids["admin@prmsu.edu.ph"], key_id, blob),
+                )
+                for course_code, title, section_name, fac_name, room_code, day_idx, start_slot, start_t, end_t, color in schedule_spec:
+                    oid, mrid = offering_ids[(course_code, section_name)]
+                    ev_id = s.next_id("schedule_events")
+                    key_id, blob = s.encrypt_row(
+                        "schedule_events",
+                        ev_id,
+                        {
+                            "course_code": course_code,
+                            "title": title,
+                            "section": section_name,
+                            "faculty_name": fac_name,
+                            "room_code": room_code,
+                            "start_time": start_t,
+                            "end_time": end_t,
+                            "color": color,
+                        },
+                    )
+                    cur.execute(
+                        """
+                        INSERT INTO schedule_events (
+                            id, version_id, offering_id, meeting_requirement_id,
+                            faculty_id, room_id, day_index, start_slot, duration_slots,
+                            is_pinned, is_unassigned, encryption_key_id, encrypted_payload
+                        )
+                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 3, FALSE, FALSE, %s, %s);
+                        """,
+                        (
+                            ev_id,
+                            pub_version_id,
+                            oid,
+                            mrid,
+                            faculty_ids[fac_name],
+                            room_ids[room_code],
+                            day_idx,
+                            start_slot,
+                            key_id,
+                            blob,
+                        ),
+                    )
+                cur.execute(
+                    "UPDATE terms SET official_version_id = %s WHERE id = %s AND official_version_id IS NULL;",
+                    (pub_version_id, active_term_id),
+                )
+
+            # 15. Department Review Record
+            cur.execute("SELECT COUNT(*) AS cnt FROM reviews_approvals WHERE schedule_version_id = %s;", (version_id,))
+            if cur.fetchone()["cnt"] == 0:
+                ra_id = s.next_id("reviews_approvals")
+                key_id, blob = s.encrypt_row(
+                    "reviews_approvals",
+                    ra_id,
+                    {"reason": "CCIT department load and laboratory sequence verified.", "department_code": "CCIT"},
+                )
+                cur.execute(
+                    """
+                    INSERT INTO reviews_approvals (
+                        id, schedule_version_id, department_id, action, actor_user_id,
+                        encryption_key_id, encrypted_payload
+                    )
+                    VALUES (%s, %s, %s, 'DepartmentApprove', %s, %s, %s);
+                    """,
+                    (ra_id, version_id, dept_ids["CCIT"], user_ids["coordinator@prmsu.edu.ph"], key_id, blob),
+                )
+
+            # 16. Faculty Change Requests (for Faculty Self-Service Portal)
+            cur.execute("SELECT COUNT(*) AS cnt FROM faculty_change_requests WHERE term_id = %s;", (active_term_id,))
+            if cur.fetchone()["cnt"] == 0:
+                fcr_id = s.next_id("faculty_change_requests")
+                key_id, blob = s.encrypt_row(
+                    "faculty_change_requests",
+                    fcr_id,
+                    {
+                        "request_type": "Time slot adjustment",
+                        "course_code": "IT 311",
+                        "reason": "Request to avoid Friday afternoon sessions due to department research advising.",
+                        "submitted_label": "Seeded term request",
+                    },
+                )
+                cur.execute(
+                    """
+                    INSERT INTO faculty_change_requests (
+                        id, term_id, faculty_id, status, encryption_key_id, encrypted_payload
+                    )
+                    VALUES (%s, %s, %s, 'Pending', %s, %s);
+                    """,
+                    (fcr_id, active_term_id, faculty_ids["Dr. Maria Santos"], key_id, blob),
+                )
+            counts["faculty_change_requests"] = 1
+
+            # 17. Seeded Infeasibility Diagnostics Snapshot
+            cur.execute("SELECT COUNT(*) AS cnt FROM infeasibility_diagnostics WHERE term_id = %s;", (active_term_id,))
+            if cur.fetchone()["cnt"] == 0:
+                diag_id = s.next_id("infeasibility_diagnostics")
+                key_id, blob = s.encrypt_row(
+                    "infeasibility_diagnostics",
+                    diag_id,
+                    {
+                        "headline": "Peak computer-laboratory pressure during mid-week morning slots",
+                        "summary": "Under strict laboratory room-type matching and current maintenance closures, compatible ICT Lab slots approach full saturation.",
+                        "confidence": "High",
+                        "confidence_note": "Checked against frozen input snapshot and approved policy POL-2026-1.4",
+                        "snapshot_code": f"SNAP-{active_term_id}-{instance_id:03d}",
+                        "policy_tag": "POL-2026-1.4",
+                        "conflict_rule_groups": [
+                            {
+                                "rule_key": "H05",
+                                "human_name": "Room suitability",
+                                "detail": "Computer laboratory courses require dedicated PC labs (ICT Lab 1 & ICT Lab 2) with sufficient capacity.",
+                                "affected_count": 4,
+                                "evidence_kind": "PRECHECK_BOUND",
+                            },
+                            {
+                                "rule_key": "H07",
+                                "human_name": "Permitted teaching windows",
+                                "detail": "Section cohorts restrict teaching sessions to 08:00–17:00 excluding the 12:00–13:00 lunch block.",
+                                "affected_count": 5,
+                                "evidence_kind": "PRECHECK_BOUND",
+                            },
+                            {
+                                "rule_key": "H08",
+                                "human_name": "Locked institutional events",
+                                "detail": "ICT Lab 2 has a scheduled Wednesday afternoon maintenance closure reducing available lab hours.",
+                                "affected_count": 1,
+                                "evidence_kind": "PROVEN_CORE",
+                            },
+                        ],
+                        "candidate_relaxations": [
+                            {
+                                "title": "Open ICT Lab 1 on Wednesday 15:00–17:00",
+                                "effect": "Adds 2 compatible computer-laboratory hours to absorb peak demand",
+                                "impact": "Low institutional impact",
+                                "requires_approval": True,
+                            },
+                            {
+                                "title": "Reschedule ICT Lab 2 maintenance to Friday 15:00–17:00",
+                                "effect": "Releases 4 mid-week compatible lab hours",
+                                "impact": "Requires facilities office coordination",
+                                "requires_approval": True,
+                            },
+                            {
+                                "title": "Authorize hybrid lecture split for IT 311 / CS 214",
+                                "effect": "Shifts 2 lecture hours from Computer Lab to Lecture Room",
+                                "impact": "Requires department chair approval",
+                                "requires_approval": True,
+                            },
+                        ],
+                    },
+                )
+                cur.execute(
+                    """
+                    INSERT INTO infeasibility_diagnostics (
+                        id, term_id, solver_run_id, diagnostic_status, encryption_key_id, encrypted_payload
+                    )
+                    VALUES (%s, %s, %s, 'PRECHECK_FAILED', %s, %s);
+                    """,
+                    (diag_id, active_term_id, run_id, key_id, blob),
+                )
+            counts["infeasibility_diagnostics"] = 1
+
+            # 18. Seeded Benchmark Experiment & Paired-Seed Results (EXP-026)
+            cur.execute("SELECT id FROM experiments WHERE term_id = %s LIMIT 1;", (active_term_id,))
+            existing_exp = cur.fetchone()
+            if existing_exp:
+                exp_id = int(existing_exp["id"])
+            else:
+                exp_id = s.next_id("experiments")
+                key_id, blob = s.encrypt_row(
+                    "experiments",
+                    exp_id,
+                    {
+                        "code": "EXP-026",
+                        "name": "Matched algorithm comparison · PRMSU Sta. Cruz Pilot S1",
+                        "experiment_code": "E1",
+                        "dataset_label": "AY 2026-2027 · 1st Semester Pilot",
+                        "snapshot_code": f"SNAP-{active_term_id}-{instance_id:03d}",
+                        "policy_tag": "POL-2026-1.4",
+                        "algorithms": [
+                            "joint_cpsat_alns",
+                            "joint_cpsat",
+                            "phased_cpsat",
+                            "plain_ga",
+                        ],
+                        "seeds": list(range(104729, 104739)),
+                        "time_limit_seconds": 300,
+                        "compute_profile": "8 vCPU · 16 GB",
+                        "solver_version": "joint-v0.8.2",
+                    },
+                )
+                cur.execute(
+                    """
+                    INSERT INTO experiments (
+                        id, term_id, instance_id, code_commit_sha, status,
+                        created_by, completed_at, encryption_key_id, encrypted_payload
+                    )
+                    VALUES (%s, %s, %s, '4e7b773', 'Completed', %s, NOW(), %s, %s);
+                    """,
+                    (exp_id, active_term_id, instance_id, user_ids["researcher@prmsu.edu.ph"], key_id, blob),
+                )
+
+            cur.execute("SELECT COUNT(*) AS cnt FROM benchmark_results WHERE experiment_id = %s;", (exp_id,))
+            if cur.fetchone()["cnt"] == 0:
+                bench_specs = [
+                    ("joint_cpsat_alns", "Proposed condition D", True, 0, 1284.0, 402.0, 0),
+                    ("joint_cpsat_alns", "Proposed condition D", True, 0, 1268.0, 396.0, 0),
+                    ("joint_cpsat_alns", "Proposed condition D", True, 0, 1295.0, 410.0, 0),
+                    ("joint_cpsat", "Required baseline", True, 0, 1472.0, 300.0, 0),
+                    ("joint_cpsat", "Required baseline", True, 0, 1488.0, 300.0, 0),
+                    ("joint_cpsat", "Required baseline", True, 0, 1456.0, 300.0, 0),
+                    ("phased_cpsat", "Required baseline", True, 0, 1986.0, 300.0, 0),
+                    ("phased_cpsat", "Required baseline", True, 0, 2012.0, 300.0, 0),
+                    ("phased_cpsat", "Required baseline", False, 0, 2104.0, 300.0, 1),
+                    ("plain_ga", "Required baseline", True, 2, 2341.0, 300.0, 0),
+                    ("plain_ga", "Required baseline", False, 2, 2410.0, 300.0, 1),
+                    ("plain_ga", "Required baseline", True, 1, 2298.0, 300.0, 0),
+                ]
+                for idx, (alg, role_label, feasible, conflicts, penalty, runtime, unassigned) in enumerate(bench_specs):
+                    bid = s.next_id("benchmark_results")
+                    key_id, blob = s.encrypt_row(
+                        "benchmark_results",
+                        bid,
+                        {
+                            "role_label": role_label,
+                            "total_penalty": penalty,
+                            "runtime_seconds": runtime,
+                            "peak_ram_mb": 412 + idx * 8,
+                            "unassigned_count": unassigned,
+                        },
+                    )
+                    cur.execute(
+                        """
+                        INSERT INTO benchmark_results (
+                            id, experiment_id, solver_run_id, algorithm, paired_seed,
+                            is_feasible, hard_conflicts, encryption_key_id, encrypted_payload
+                        )
+                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s);
+                        """,
+                        (bid, exp_id, run_id, alg, 104729 + (idx % 3), feasible, conflicts, key_id, blob),
+                    )
+            counts["benchmark_results"] = 12
+
+            # 19. Seeded Notifications
+            notif_specs = [
+                ("seed-notif-admin-1", "admin@prmsu.edu.ph", version_id, "Policy POL-2026-1.4 active", "Approved scheduling policy snapshot is locked for AY 2026-2027 1st Semester."),
+                ("seed-notif-coord-1", "coordinator@prmsu.edu.ph", version_id, "Draft schedule ready for review", "Solver run SW-0842 produced a conflict-free draft schedule."),
+                ("seed-notif-fac-1", "msantos@prmsu.edu.ph", pub_version_id, "Published teaching load available", "Your AY 2026-2027 1st Semester timetable is ready in the Faculty Portal."),
+            ]
+            for dedupe_key, email, ver_id, subject, body in notif_specs:
+                cur.execute("SELECT id FROM notifications WHERE dedupe_key = %s;", (dedupe_key,))
+                if not cur.fetchone():
+                    nid = s.next_id("notifications")
+                    key_id, blob = s.encrypt_row("notifications", nid, {"subject": subject, "body": body})
+                    cur.execute(
+                        """
+                        INSERT INTO notifications (
+                            id, dedupe_key, recipient_user_id, schedule_version_id,
+                            channel, status, sent_at, encryption_key_id, encrypted_payload
+                        )
+                        VALUES (%s, %s, %s, %s, 'in_app', 'Sent', NOW(), %s, %s);
+                        """,
+                        (nid, dedupe_key, user_ids[email], ver_id, key_id, blob),
+                    )
+            counts["notifications"] = len(notif_specs)
 
     return counts
 

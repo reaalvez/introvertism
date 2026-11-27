@@ -1,22 +1,32 @@
+import { useState } from "react";
 import { Save, ShieldCheck, X } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Select } from "@/components/ui/Select";
-import { days, faculty, rooms, times, type ScheduleEvent } from "@/data/mockData";
+import { TEACHING_TIME_SLOTS, WEEKDAYS } from "@/config/calendar";
+import type { EditableScheduleEvent } from "@/pages/workspace/WorkspacePage";
 
 type EventEditModalProps = {
-  event: ScheduleEvent;
-  onChange: (updated: ScheduleEvent) => void;
+  event: EditableScheduleEvent;
+  rooms: readonly { id: number; code: string }[];
+  faculty: readonly { id: number; full_name: string }[];
+  saving: boolean;
+  onChange: (updated: EditableScheduleEvent) => void;
   onClose: () => void;
-  onCommit: () => void;
+  onCommit: (reason: string) => void;
 };
 
 export function EventEditModal({
   event,
+  rooms,
+  faculty,
+  saving,
   onChange,
   onClose,
   onCommit,
 }: EventEditModalProps) {
+  const [reason, setReason] = useState("Manual timetable adjustment");
+
   return (
     <div className="modal-backdrop" onMouseDown={onClose}>
       <div className="modal" onMouseDown={(e) => e.stopPropagation()}>
@@ -25,7 +35,7 @@ export function EventEditModal({
             <Badge tone="blue">{event.code}</Badge>
             <h2>Edit scheduled event</h2>
           </div>
-          <button className="icon-btn" onClick={onClose}>
+          <button type="button" className="icon-btn" onClick={onClose}>
             <X size={18} />
           </button>
         </div>
@@ -38,8 +48,10 @@ export function EventEditModal({
             value={event.day}
             onChange={(day) => onChange({ ...event, day })}
           >
-            {days.map((day) => (
-              <option key={day}>{day}</option>
+            {WEEKDAYS.map((day) => (
+              <option key={day} value={day}>
+                {day}
+              </option>
             ))}
           </Select>
           <Select
@@ -47,8 +59,10 @@ export function EventEditModal({
             value={event.time}
             onChange={(time) => onChange({ ...event, time })}
           >
-            {times.map((time) => (
-              <option key={time}>{time}</option>
+            {TEACHING_TIME_SLOTS.slice(0, 7).map((time) => (
+              <option key={time} value={time}>
+                {time}
+              </option>
             ))}
           </Select>
           <Select
@@ -56,8 +70,10 @@ export function EventEditModal({
             value={event.room}
             onChange={(room) => onChange({ ...event, room })}
           >
-            {rooms.map((room) => (
-              <option key={room.room}>{room.room}</option>
+            {rooms.map((r) => (
+              <option key={r.id} value={r.code}>
+                {r.code}
+              </option>
             ))}
           </Select>
           <Select
@@ -66,30 +82,53 @@ export function EventEditModal({
             onChange={(member) => onChange({ ...event, faculty: member })}
           >
             {faculty.map((member) => (
-              <option key={member.name}>{member.name}</option>
+              <option key={member.id} value={member.full_name}>
+                {member.full_name}
+              </option>
             ))}
           </Select>
         </div>
+        <label style={{ display: "block", marginTop: "10px" }}>
+          <span>Audit reason</span>
+          <input
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+            style={{ width: "100%" }}
+          />
+        </label>
         <div className="inline-note success">
           <ShieldCheck size={17} />
           <span>
-            <strong>Proposed move is valid</strong>
-            <small>No hard conflicts · estimated soft penalty +8</small>
+            <strong>Server-side conflict check enabled</strong>
+            <small>
+              Hard constraints H02 (room), H03 (faculty), and H04 (section) are
+              verified atomically on commit.
+            </small>
           </span>
         </div>
         <label className="check-row">
-          <input type="checkbox" />
+          <input
+            type="checkbox"
+            checked={event.isPinned}
+            onChange={(e) =>
+              onChange({ ...event, isPinned: e.target.checked })
+            }
+          />
           <span>
             <strong>Pin this manual edit</strong>
-            <small>Future runs must respect this placement.</small>
+            <small>Future solver runs will treat this placement as locked.</small>
           </span>
         </label>
         <div className="modal-actions">
           <Button variant="secondary" onClick={onClose}>
             Cancel
           </Button>
-          <Button onClick={onCommit} icon={<Save size={15} />}>
-            Commit change
+          <Button
+            disabled={saving}
+            onClick={() => onCommit(reason)}
+            icon={<Save size={15} />}
+          >
+            {saving ? "Validating…" : "Commit change"}
           </Button>
         </div>
       </div>

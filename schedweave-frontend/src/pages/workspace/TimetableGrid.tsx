@@ -1,25 +1,32 @@
 import { ShieldCheck } from "lucide-react";
 import { Card } from "@/components/ui/Card";
-import { days, times, type ScheduleEvent } from "@/data/mockData";
-import { WORKSPACE_DAY_DATES } from "@/data/workspaceData";
+import { TEACHING_TIME_SLOTS, WEEKDAYS } from "@/config/calendar";
+import type { EditableScheduleEvent } from "@/pages/workspace/WorkspacePage";
 import { cn } from "@/utils/cn";
 
 type TimetableGridProps = {
-  events: readonly ScheduleEvent[];
-  onSelectEvent: (event: ScheduleEvent) => void;
+  events: readonly EditableScheduleEvent[];
+  dayDates: Record<string, string>;
+  isValidated: boolean;
+  onSelectEvent: (event: EditableScheduleEvent) => void;
 };
 
-export function TimetableGrid({ events, onSelectEvent }: TimetableGridProps) {
-  const visibleTimes = times.slice(0, 7);
+export function TimetableGrid({
+  events,
+  dayDates,
+  isValidated,
+  onSelectEvent,
+}: TimetableGridProps) {
+  const visibleTimes = TEACHING_TIME_SLOTS.slice(0, 7);
 
   return (
     <Card className="timetable-card">
       <div className="timetable">
         <div className="time-head" />
-        {days.map((day) => (
+        {WEEKDAYS.map((day) => (
           <div className="day-head" key={day}>
             <strong>{day}</strong>
-            <span>{WORKSPACE_DAY_DATES[day]}</span>
+            <span>{dayDates[day] ?? ""}</span>
           </div>
         ))}
         {visibleTimes.map((time, timeIndex) => (
@@ -27,7 +34,7 @@ export function TimetableGrid({ events, onSelectEvent }: TimetableGridProps) {
             {time}
           </div>
         ))}
-        {days.map((day, dayIndex) =>
+        {WEEKDAYS.map((day, dayIndex) =>
           visibleTimes.map((time, timeIndex) => (
             <div
               className="grid-cell"
@@ -37,10 +44,19 @@ export function TimetableGrid({ events, onSelectEvent }: TimetableGridProps) {
           )),
         )}
         {events.map((event) => {
-          const dayIndex = days.indexOf(event.day);
-          const timeIndex = times.indexOf(event.time);
+          const dayIndex = Math.max(
+            0,
+            WEEKDAYS.indexOf(event.day as (typeof WEEKDAYS)[number]),
+          );
+          const timeIndex = Math.max(
+            0,
+            TEACHING_TIME_SLOTS.indexOf(
+              event.time as (typeof TEACHING_TIME_SLOTS)[number],
+            ),
+          );
           return (
             <button
+              type="button"
               onClick={() => onSelectEvent(event)}
               key={event.id}
               className={cn("event", event.color)}
@@ -49,7 +65,10 @@ export function TimetableGrid({ events, onSelectEvent }: TimetableGridProps) {
                 gridRow: `${timeIndex + 2} / span 2`,
               }}
             >
-              <span>{event.code}</span>
+              <span>
+                {event.code}
+                {event.isPinned ? " · Pinned" : ""}
+              </span>
               <strong>{event.title}</strong>
               <small>
                 {event.section} · {event.room}
@@ -77,7 +96,10 @@ export function TimetableGrid({ events, onSelectEvent }: TimetableGridProps) {
           General education
         </span>
         <span className="push">
-          <ShieldCheck size={15} /> Independently validated · 0 hard conflicts
+          <ShieldCheck size={15} />{" "}
+          {isValidated
+            ? "Independently validated · 0 hard conflicts"
+            : "Pending validation"}
         </span>
       </div>
     </Card>

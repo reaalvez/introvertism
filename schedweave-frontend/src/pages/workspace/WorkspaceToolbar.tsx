@@ -1,33 +1,51 @@
-import { SlidersHorizontal } from "lucide-react";
+import type { ApiScheduleVersion } from "@/api/schedules";
 import { Badge } from "@/components/ui/Badge";
-import { Button } from "@/components/ui/Button";
 import { Select } from "@/components/ui/Select";
-import { WORKSPACE_SECTION_FILTERS } from "@/data/workspaceData";
+import { formatRelativeTime } from "@/config/calendar";
 
 type WorkspaceToolbarProps = {
+  version: ApiScheduleVersion | null;
+  sections: readonly string[];
   filter: string;
   onFilterChange: (value: string) => void;
 };
 
 export function WorkspaceToolbar({
+  version,
+  sections,
   filter,
   onFilterChange,
 }: WorkspaceToolbarProps) {
+  const options = ["All sections", ...sections];
+
   return (
     <div className="workspace-bar">
       <div>
-        <Badge tone="warning">Draft v8</Badge>
-        <span>Last saved 4 minutes ago</span>
+        <Badge
+          tone={
+            version?.state === "Published"
+              ? "success"
+              : version?.state === "Approved"
+                ? "blue"
+                : "warning"
+          }
+        >
+          {version ? `${version.state} v${version.revision}` : "Loading…"}
+        </Badge>
+        <span>
+          {version
+            ? `Updated ${formatRelativeTime(version.updated_at)}`
+            : "Loading version metadata…"}
+        </span>
       </div>
       <div>
         <Select value={filter} onChange={onFilterChange}>
-          {WORKSPACE_SECTION_FILTERS.map((option) => (
-            <option key={option}>{option}</option>
+          {options.map((option) => (
+            <option key={option} value={option}>
+              {option}
+            </option>
           ))}
         </Select>
-        <Button variant="secondary" icon={<SlidersHorizontal size={15} />}>
-          Filters
-        </Button>
       </div>
     </div>
   );

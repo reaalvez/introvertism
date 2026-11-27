@@ -111,7 +111,7 @@ export function TermsPage() {
                 <span>Term code</span>
                 <input
                   required
-                  placeholder="AY2026-2027-S2"
+                  placeholder="Term code"
                   value={code}
                   onChange={(e) => setCode(e.target.value)}
                 />
@@ -120,7 +120,7 @@ export function TermsPage() {
                 <span>Academic year label</span>
                 <input
                   required
-                  placeholder="AY 2026-2027"
+                  placeholder="Academic year"
                   value={label}
                   onChange={(e) => setLabel(e.target.value)}
                 />

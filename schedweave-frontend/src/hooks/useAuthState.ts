@@ -5,24 +5,29 @@ import {
   logoutSession,
   type ApiAuthUser,
 } from "@/api/auth";
-import {
-  ROLE_AVATARS,
-  ROLE_DISPLAY_NAMES,
-  isValidRole,
-} from "@/config/roles";
+import { isValidRole } from "@/config/roles";
 import { getStoredToken, setStoredToken } from "@/lib/apiClient";
 import type { AuthUser, LoginCredentials } from "@/types/auth";
 
 const AUTH_STORAGE_KEY = "schedweave.auth.session";
 
+function deriveInitials(label: string): string {
+  const parts = label.trim().split(/\s+/).filter(Boolean);
+  if (parts.length >= 2) {
+    return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+  }
+  return label.trim().slice(0, 2).toUpperCase() || "SW";
+}
+
 function mapApiUser(apiUser: ApiAuthUser): AuthUser {
   const role = isValidRole(apiUser.role) ? apiUser.role : "Faculty";
+  const displayName = apiUser.display_name || apiUser.email;
   return {
     userId: apiUser.user_id,
     email: apiUser.email,
     role,
-    displayName: apiUser.display_name || ROLE_DISPLAY_NAMES[role],
-    avatar: apiUser.avatar || ROLE_AVATARS[role],
+    displayName,
+    avatar: apiUser.avatar || deriveInitials(displayName),
   };
 }
 
@@ -49,19 +54,21 @@ function readStoredSession(): AuthUser | null {
       return null;
     }
 
+    const displayName =
+      typeof candidate.displayName === "string" && candidate.displayName
+        ? candidate.displayName
+        : candidate.email.trim();
+
     return {
       userId:
         typeof candidate.userId === "number" ? candidate.userId : undefined,
       email: candidate.email.trim(),
       role: candidate.role,
-      displayName:
-        typeof candidate.displayName === "string" && candidate.displayName
-          ? candidate.displayName
-          : ROLE_DISPLAY_NAMES[candidate.role],
+      displayName,
       avatar:
         typeof candidate.avatar === "string" && candidate.avatar
           ? candidate.avatar
-          : ROLE_AVATARS[candidate.role],
+          : deriveInitials(displayName),
     };
   } catch {
     return null;

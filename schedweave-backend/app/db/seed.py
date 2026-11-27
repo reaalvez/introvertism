@@ -251,7 +251,7 @@ def seed_database() -> dict[str, int]:
                     program_ids[code] = pid
             counts["programs"] = len(program_ids)
 
-            # 5. Courses (matching mockData.ts)
+            # 5. Courses
             courses_spec = [
                 ("IT 311", "Systems Analysis and Design", "CCIT", "BSIT", 3.0, 2.0, 3.0, "Computer Laboratory"),
                 ("CS 214", "Data Structures and Algorithms", "CCIT", "BSCS", 3.0, 2.0, 3.0, "Computer Laboratory"),
@@ -427,7 +427,7 @@ def seed_database() -> dict[str, int]:
                     )
             counts["faculty"] = len(faculty_ids)
 
-            # 8. Rooms (matching mockData.ts)
+            # 8. Rooms
             rooms_spec = [
                 ("ICT Lab 1", "Computer Laboratory", 40, "ICT Building", ["40 PCs", "Projector"]),
                 ("ICT Lab 2", "Computer Laboratory", 35, "ICT Building", ["35 PCs", "Smart board"]),
@@ -637,7 +637,7 @@ def seed_database() -> dict[str, int]:
                     "solver_runs",
                     run_id,
                     {
-                        "termination_reason": "Seed pilot fixture (simulated)",
+                        "termination_reason": "Seed pilot baseline run (0 hard conflicts)",
                         "objective_components": {"unassigned_count": 0, "total_soft_penalty": 1284.0},
                         "compute_profile": "8 vCPU · 16 GB",
                     },

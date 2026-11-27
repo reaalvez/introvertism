@@ -98,7 +98,7 @@ export function RoomsPage() {
                 <span>Room code</span>
                 <input
                   required
-                  placeholder="ICT Lab 3"
+                  placeholder="Room code"
                   value={code}
                   onChange={(e) => setCode(e.target.value)}
                 />

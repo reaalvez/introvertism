@@ -189,7 +189,7 @@ export function FacultyPage() {
                 <span>Full name</span>
                 <input
                   required
-                  placeholder="Prof. Elena Mendoza"
+                  placeholder="Full name"
                   value={fullName}
                   onChange={(e) => setFullName(e.target.value)}
                 />
@@ -198,7 +198,7 @@ export function FacultyPage() {
                 <span>Initials</span>
                 <input
                   maxLength={4}
-                  placeholder="EM"
+                  placeholder="Initials"
                   value={initials}
                   onChange={(e) => setInitials(e.target.value)}
                 />

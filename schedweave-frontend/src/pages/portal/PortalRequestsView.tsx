@@ -146,7 +146,7 @@ export function PortalRequestsView({ termId }: PortalRequestsViewProps) {
               <label>
                 <span>Course code (optional)</span>
                 <input
-                  placeholder="IT 311"
+                  placeholder="Course code"
                   value={courseCode}
                   onChange={(e) => setCourseCode(e.target.value)}
                 />

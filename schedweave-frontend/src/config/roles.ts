@@ -9,27 +9,6 @@ export const ROLES: readonly Role[] = [
   "Researcher",
 ];
 
-export const ROLE_AVATARS: Record<Role, string> = {
-  Administrator: "AS",
-  Coordinator: "MR",
-  Faculty: "MS",
-  Researcher: "RE",
-};
-
-export const ROLE_DEFAULT_EMAILS: Record<Role, string> = {
-  Administrator: "admin@prmsu.edu.ph",
-  Coordinator: "coordinator@prmsu.edu.ph",
-  Faculty: "msantos@prmsu.edu.ph",
-  Researcher: "researcher@prmsu.edu.ph",
-};
-
-export const ROLE_DISPLAY_NAMES: Record<Role, string> = {
-  Administrator: "Admin Scheduler",
-  Coordinator: "Program Coordinator",
-  Faculty: "Dr. Maria Santos",
-  Researcher: "Benchmark Researcher",
-};
-
 const ALL_PAGE_IDS: readonly PageId[] = NAV_GROUPS.flatMap((group) =>
   group.items.map((item) => item.id),
 );

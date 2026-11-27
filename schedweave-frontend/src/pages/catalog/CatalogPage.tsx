@@ -281,7 +281,7 @@ export function CatalogPage() {
                 <span>{tab === "Sections" ? "Section name" : "Code"}</span>
                 <input
                   required
-                  placeholder={tab === "Sections" ? "BSIT 3B" : tab === "Courses" ? "IT 315" : "BSIS"}
+                  placeholder={tab === "Sections" ? "Section name" : tab === "Courses" ? "Course code" : "Program code"}
                   value={formCode}
                   onChange={(e) => setFormCode(e.target.value)}
                 />

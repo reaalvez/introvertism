@@ -61,7 +61,8 @@ export function ConstraintsPage() {
     setSaving(true);
     setStatusMessage(null);
     try {
-      const nextTag = `POL-2026-1.${policies.length + 4}`;
+      const basePrefix = activePolicy.version_tag.replace(/\.\d+$/, "");
+      const nextTag = `${basePrefix}.${policies.length + 1}`;
       const updatedRules = activePolicy.rules.map((r) =>
         r.severity === "Soft"
           ? { ...r, weight: weights[r.rule_key] ?? r.weight ?? 50 }

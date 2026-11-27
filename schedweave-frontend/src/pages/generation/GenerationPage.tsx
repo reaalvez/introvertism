@@ -2,7 +2,9 @@ import { useCallback, useEffect, useState } from "react";
 import { ShieldCheck } from "lucide-react";
 import { fetchPolicies, type ApiPolicy } from "@/api/resources";
 import {
+  cancelSolverRun,
   createSolverRun,
+  fetchSolverRun,
   fetchSolverRunMetrics,
   fetchSolverRuns,
   type ApiRunMetric,
@@ -34,7 +36,7 @@ export function GenerationPage() {
   const [warmStart, setWarmStart] = useState(true);
   const [allowPartial, setAllowPartial] = useState(false);
 
-  const [running, setRunning] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
   const loadRuns = useCallback(async () => {
@@ -66,6 +68,8 @@ export function GenerationPage() {
   }, [loadRuns]);
 
   const activeRun = runs.find((r) => r.id === selectedRunId) ?? runs[0] ?? null;
+  const isRunInFlight =
+    activeRun?.status === "QUEUED" || activeRun?.status === "RUNNING";
 
   useEffect(() => {
     if (!activeRun) {
@@ -83,7 +87,40 @@ export function GenerationPage() {
     return () => {
       cancelled = true;
     };
-  }, [activeRun]);
+  }, [activeRun?.id, activeRun?.status]);
+
+  // Poll live status + checkpoint metrics while active run is QUEUED or RUNNING
+  useEffect(() => {
+    if (!activeRun || !isRunInFlight) return;
+    let cancelled = false;
+    const pollId = window.setInterval(async () => {
+      try {
+        const [updatedRun, updatedMetrics] = await Promise.all([
+          fetchSolverRun(activeRun.id),
+          fetchSolverRunMetrics(activeRun.id),
+        ]);
+        if (cancelled) return;
+        setMetrics(updatedMetrics);
+        setRuns((prev) =>
+          prev.map((r) => (r.id === updatedRun.id ? updatedRun : r)),
+        );
+        if (updatedRun.status === "FEASIBLE" || updatedRun.status === "OPTIMAL") {
+          setStatusMessage(
+            `Run ${updatedRun.run_code} completed (${updatedRun.status}) and persisted a new Draft schedule version.`,
+          );
+        } else if (updatedRun.status === "CANCELLED") {
+          setStatusMessage(`Run ${updatedRun.run_code} was safely cancelled.`);
+        }
+      } catch {
+        // Keep polling on transient error
+      }
+    }, 1000);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(pollId);
+    };
+  }, [activeRun, isRunInFlight]);
 
   const handleFreezeSnapshot = async () => {
     setStatusMessage(null);
@@ -103,7 +140,7 @@ export function GenerationPage() {
       setStatusMessage("Freeze an input snapshot first.");
       return;
     }
-    setRunning(true);
+    setSubmitting(true);
     setStatusMessage(null);
     try {
       const created = await createSolverRun({
@@ -116,13 +153,26 @@ export function GenerationPage() {
       });
       await loadRuns();
       setSelectedRunId(created.id);
+      setMetrics([]);
       setStatusMessage(
-        `Run ${created.run_code} completed (${created.status}) and persisted a new Draft schedule version.`,
+        `Queued ${created.run_code} for durable worker execution. Streaming live checkpoints…`,
       );
     } catch (err) {
-      setStatusMessage(err instanceof Error ? err.message : "Solver run failed.");
+      setStatusMessage(err instanceof Error ? err.message : "Failed to queue solver run.");
     } finally {
-      setRunning(false);
+      setSubmitting(false);
+    }
+  };
+
+  const handleCancelRun = async () => {
+    if (!activeRun) return;
+    try {
+      const res = await cancelSolverRun(activeRun.id);
+      setStatusMessage(res.message);
+      const refreshed = await fetchSolverRun(activeRun.id);
+      setRuns((prev) => prev.map((r) => (r.id === refreshed.id ? refreshed : r)));
+    } catch (err) {
+      setStatusMessage(err instanceof Error ? err.message : "Cancel request failed.");
     }
   };
 
@@ -132,7 +182,7 @@ export function GenerationPage() {
         page="generate"
         action={
           <Badge tone="success">
-            <ShieldCheck size={12} /> Live backend solver
+            <ShieldCheck size={12} /> Durable async worker
           </Badge>
         }
       />
@@ -153,7 +203,7 @@ export function GenerationPage() {
           seed={seed}
           warmStart={warmStart}
           allowPartial={allowPartial}
-          running={running}
+          running={submitting || isRunInFlight}
           onInstanceChange={setSelectedInstanceId}
           onAlgorithmChange={setAlgorithm}
           onTimeBudgetChange={setTimeBudget}
@@ -167,8 +217,9 @@ export function GenerationPage() {
           runs={runs}
           activeRun={activeRun}
           metrics={metrics}
-          running={running}
+          running={isRunInFlight}
           onSelectRun={setSelectedRunId}
+          onCancelRun={handleCancelRun}
         />
       </div>
     </>

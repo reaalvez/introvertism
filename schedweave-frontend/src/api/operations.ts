@@ -153,6 +153,8 @@ export type ApiExperiment = {
   status: string;
   algorithms: string[];
   seeds: number[];
+  completed_runs?: number;
+  total_planned_runs?: number;
   time_limit_seconds: number;
   reproducibility: { label: string; value: string }[];
   methods: ApiBenchmarkMethod[];
@@ -276,9 +278,17 @@ export function createExperiment(payload: {
   experiment_code: "E1" | "E2" | "E3" | "E4" | "E5" | "E6";
   algorithms: string[];
   seeds: number[];
+  completed_runs?: number;
+  total_planned_runs?: number;
   time_limit_seconds: number;
 }): Promise<{ id: number; code: string; name: string; status: string; methods: ApiBenchmarkMethod[] }> {
   return apiRequest("/experiments", { method: "POST", body: payload });
+}
+
+export function cancelExperiment(experimentId: number): Promise<{ message: string }> {
+  return apiRequest<{ message: string }>(`/experiments/${experimentId}/cancel`, {
+    method: "POST",
+  });
 }
 
 export async function downloadExperimentCsv(experimentId: number): Promise<void> {

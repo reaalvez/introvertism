@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
-import { FlaskConical, Play } from "lucide-react";
+import { FlaskConical, Play, X } from "lucide-react";
 import {
+  cancelExperiment,
   createExperiment,
   downloadExperimentCsv,
   fetchExperiments,
@@ -21,7 +22,7 @@ export function BenchmarksPage() {
   const [repetitions, setRepetitions] = useState(5);
   const [timeBudget, setTimeBudget] = useState(300);
   const [baseSeed, setBaseSeed] = useState(104729);
-  const [running, setRunning] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
   const loadExperiments = useCallback(async () => {
@@ -54,11 +55,26 @@ export function BenchmarksPage() {
   const activeExperiment =
     experiments.find((e) => e.id === selectedExpId) ?? experiments[0] ?? null;
 
+  const isExpInFlight =
+    activeExperiment?.status === "Queued" ||
+    activeExperiment?.status === "Running";
+
+  useEffect(() => {
+    if (!isExpInFlight) return;
+    const pollId = window.setInterval(() => {
+      void loadExperiments();
+    }, 1000);
+    return () => window.clearInterval(pollId);
+  }, [isExpInFlight, loadExperiments]);
+
   const handleLaunchExperiment = async () => {
-    setRunning(true);
+    setSubmitting(true);
     setStatusMessage(null);
     try {
-      const seeds = Array.from({ length: Math.min(10, Math.max(1, repetitions)) }, (_, i) => baseSeed + i);
+      const seeds = Array.from(
+        { length: Math.min(10, Math.max(1, repetitions)) },
+        (_, i) => baseSeed + i,
+      );
       const created = await createExperiment({
         term_id: termId,
         instance_id: instanceId,
@@ -76,14 +92,25 @@ export function BenchmarksPage() {
       await loadExperiments();
       setSelectedExpId(created.id);
       setStatusMessage(
-        `Experiment ${created.code} completed and persisted to PostgreSQL.`,
+        `Queued ${created.code} for durable worker execution. Polling live results…`,
       );
     } catch (err) {
       setStatusMessage(
-        err instanceof Error ? err.message : "Experiment run failed.",
+        err instanceof Error ? err.message : "Experiment queueing failed.",
       );
     } finally {
-      setRunning(false);
+      setSubmitting(false);
+    }
+  };
+
+  const handleCancelExperiment = async () => {
+    if (!activeExperiment) return;
+    try {
+      const res = await cancelExperiment(activeExperiment.id);
+      setStatusMessage(res.message);
+      await loadExperiments();
+    } catch (err) {
+      setStatusMessage(err instanceof Error ? err.message : "Cancel failed.");
     }
   };
 
@@ -92,13 +119,23 @@ export function BenchmarksPage() {
       <PageHeader
         page="benchmarks"
         action={
-          <Button
-            disabled={running}
-            onClick={handleLaunchExperiment}
-            icon={<Play size={15} />}
-          >
-            {running ? "Running paired seeds…" : "New experiment"}
-          </Button>
+          isExpInFlight ? (
+            <Button
+              variant="secondary"
+              onClick={handleCancelExperiment}
+              icon={<X size={15} />}
+            >
+              Cancel experiment
+            </Button>
+          ) : (
+            <Button
+              disabled={submitting}
+              onClick={handleLaunchExperiment}
+              icon={<Play size={15} />}
+            >
+              {submitting ? "Queueing…" : "New experiment"}
+            </Button>
+          )
         }
       />
       <div className="notice">
@@ -106,13 +143,13 @@ export function BenchmarksPage() {
         <strong>Research benchmark ledger</strong>
         <span>
           {statusMessage ??
-            "All paired-seed experiment runs, hashes, and CSV exports are persisted encrypted in PostgreSQL."}
+            "All paired-seed experiment runs are executed asynchronously by the durable worker and persisted encrypted in PostgreSQL."}
         </span>
       </div>
       <BenchmarkComparisonCard
         experiments={experiments}
         experiment={activeExperiment}
-        running={running}
+        running={isExpInFlight}
         onSelectExperiment={setSelectedExpId}
       />
       <div className="benchmark-bottom">

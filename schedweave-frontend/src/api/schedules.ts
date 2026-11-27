@@ -140,6 +140,16 @@ export function createSolverRun(payload: {
   return apiRequest<ApiSolverRun>("/solver-runs", { method: "POST", body: payload });
 }
 
+export function fetchSolverRun(runId: number): Promise<ApiSolverRun> {
+  return apiRequest<ApiSolverRun>(`/solver-runs/${runId}`);
+}
+
+export function cancelSolverRun(runId: number): Promise<{ message: string }> {
+  return apiRequest<{ message: string }>(`/solver-runs/${runId}/cancel`, {
+    method: "POST",
+  });
+}
+
 export function fetchSolverRunMetrics(runId: number): Promise<ApiRunMetric[]> {
   return apiRequest<ApiRunMetric[]>(`/solver-runs/${runId}/metrics`);
 }

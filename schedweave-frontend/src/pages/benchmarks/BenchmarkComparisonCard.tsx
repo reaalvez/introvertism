@@ -18,6 +18,16 @@ export function BenchmarkComparisonCard({
   onSelectExperiment,
 }: BenchmarkComparisonCardProps) {
   const methods = experiment?.methods ?? [];
+  const doneCount = experiment?.completed_runs ?? 0;
+  const totalCount =
+    experiment?.total_planned_runs ??
+    (experiment ? experiment.algorithms.length * experiment.seeds.length : 0);
+
+  const badgeText = running
+    ? experiment?.status === "Queued"
+      ? "QUEUED"
+      : `RUNNING ${doneCount}/${totalCount}`
+    : (experiment?.status.toUpperCase() ?? "READY");
 
   return (
     <Card>
@@ -44,8 +54,16 @@ export function BenchmarkComparisonCard({
               ))}
             </Select>
           )}
-          <Badge tone={running ? "blue" : "success"}>
-            {running ? "RUNNING" : (experiment?.status.toUpperCase() ?? "READY")}
+          <Badge
+            tone={
+              running
+                ? "blue"
+                : experiment?.status === "Failed"
+                  ? "danger"
+                  : "success"
+            }
+          >
+            {badgeText}
           </Badge>
         </div>
       </div>

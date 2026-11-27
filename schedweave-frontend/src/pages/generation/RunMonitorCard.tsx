@@ -1,6 +1,7 @@
-import { ShieldCheck } from "lucide-react";
+import { ShieldCheck, X } from "lucide-react";
 import type { ApiRunMetric, ApiSolverRun } from "@/api/schedules";
 import { Badge } from "@/components/ui/Badge";
+import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { Select } from "@/components/ui/Select";
 
@@ -10,6 +11,7 @@ type RunMonitorCardProps = {
   metrics: readonly ApiRunMetric[];
   running: boolean;
   onSelectRun: (runId: number) => void;
+  onCancelRun: () => void;
 };
 
 function formatElapsed(seconds: number): string {
@@ -24,13 +26,26 @@ export function RunMonitorCard({
   metrics,
   running,
   onSelectRun,
+  onCancelRun,
 }: RunMonitorCardProps) {
-  const isDone =
-    !running &&
-    (activeRun?.status === "FEASIBLE" || activeRun?.status === "OPTIMAL");
-  const statusTone = running ? "blue" : isDone ? "success" : "neutral";
-  const statusLabel = running ? "RUNNING" : (activeRun?.status ?? "IDLE");
-  const progress = running ? 65 : isDone ? 100 : 0;
+  const status = activeRun?.status ?? "IDLE";
+  const isDone = status === "FEASIBLE" || status === "OPTIMAL";
+  const isCancelled = status === "CANCELLED" || status === "FAILED";
+  const statusTone = isDone
+    ? "success"
+    : running
+      ? "blue"
+      : isCancelled
+        ? "danger"
+        : "neutral";
+
+  const progress = isDone
+    ? 100
+    : status === "RUNNING"
+      ? Math.min(96, Math.max(8, Math.round((metrics.length / 12) * 100)))
+      : status === "QUEUED"
+        ? 4
+        : 0;
 
   const lastMetric = metrics[metrics.length - 1];
   const bestObjective = activeRun?.objective
@@ -67,7 +82,16 @@ export function RunMonitorCard({
               ))}
             </Select>
           )}
-          <Badge tone={statusTone}>{statusLabel}</Badge>
+          <Badge tone={statusTone}>{status}</Badge>
+          {running && (
+            <Button
+              variant="secondary"
+              icon={<X size={14} />}
+              onClick={onCancelRun}
+            >
+              Cancel
+            </Button>
+          )}
         </div>
       </div>
       <div className="inline-note">
@@ -84,9 +108,13 @@ export function RunMonitorCard({
         </div>
         <strong>{progress}%</strong>
         <p>
-          {running
-            ? "Optimizing schedule against PostgreSQL offerings and policy rules…"
-            : lastMetric?.message ?? "Ready to run solver optimization."}
+          {status === "QUEUED"
+            ? "Waiting for durable PostgreSQL worker (`npm run dev:worker` or `npm run dev:full`) to claim lease…"
+            : status === "RUNNING"
+              ? lastMetric?.message ?? "Worker executing optimization checkpoints…"
+              : status === "CANCELLED"
+                ? "Run was cancelled safely without mutating published schedules."
+                : lastMetric?.message ?? "Ready to queue solver optimization."}
         </p>
       </div>
       <div className="run-stats">

@@ -1,70 +1,59 @@
 import { useEffect, useState } from "react";
-import { fetchRecentActivity } from "@/api/dashboard";
+import { fetchRecentActivity, type ApiAuditEvent } from "@/api/dashboard";
 import { Badge } from "@/components/ui/Badge";
 import { Card } from "@/components/ui/Card";
-import { RECENT_ACTIVITIES, type RecentActivity } from "@/data/dashboardData";
-
-function formatRelativeTime(isoDate: string): string {
-  const parsed = Date.parse(isoDate);
-  if (Number.isNaN(parsed)) {
-    return isoDate;
-  }
-  const diffMinutes = Math.max(0, Math.round((Date.now() - parsed) / 60000));
-  if (diffMinutes < 1) return "Just now";
-  if (diffMinutes < 60) return `${diffMinutes} min ago`;
-  const diffHours = Math.round(diffMinutes / 60);
-  if (diffHours < 24) return `${diffHours} hr${diffHours === 1 ? "" : "s"} ago`;
-  return new Date(parsed).toLocaleDateString();
-}
+import { formatRelativeTime } from "@/config/calendar";
 
 export function RecentActivityCard() {
-  const [activities, setActivities] =
-    useState<readonly RecentActivity[]>(RECENT_ACTIVITIES);
+  const [activities, setActivities] = useState<ApiAuditEvent[]>([]);
+  const [showAll, setShowAll] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
-    fetchRecentActivity()
+    fetchRecentActivity(showAll ? 25 : 6)
       .then((apiEvents) => {
-        if (cancelled || apiEvents.length === 0) return;
-        setActivities(
-          apiEvents.map((ev) => ({
-            initials: ev.actor_initials,
-            actor: ev.actor_name,
-            description: ev.description,
-            timestamp: formatRelativeTime(ev.created_at),
-            category: ev.category,
-          })),
-        );
+        if (cancelled) return;
+        setActivities(apiEvents);
       })
       .catch(() => {
-        // Retain fallback mock activity if API is unreachable.
+        if (!cancelled) setActivities([]);
       });
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [showAll]);
 
   return (
     <Card className="span-2">
       <div className="card-head">
         <div>
           <h2>Recent activity</h2>
-          <p>Audit-ready administrative actions</p>
+          <p>Encrypted hash-chained administrative audit trail</p>
         </div>
-        <button className="link">View audit log</button>
+        <button
+          type="button"
+          className="link"
+          onClick={() => setShowAll((prev) => !prev)}
+        >
+          {showAll ? "Show recent" : "View audit log"}
+        </button>
       </div>
       <div className="activity-list">
-        {activities.map((activity) => (
-          <div className="activity-row" key={`${activity.actor}-${activity.description}`}>
-            <span className="avatar">{activity.initials}</span>
-            <div>
-              <strong>{activity.actor}</strong>
-              <p>{activity.description}</p>
+        {activities.length === 0 ? (
+          <p>No audited activity recorded yet.</p>
+        ) : (
+          activities.map((activity) => (
+            <div className="activity-row" key={activity.id}>
+              <span className="avatar">{activity.actor_initials}</span>
+              <div>
+                <strong>{activity.actor_name}</strong>
+                <p>{activity.description}</p>
+              </div>
+              <Badge>{activity.category}</Badge>
+              <time>{formatRelativeTime(activity.created_at)}</time>
             </div>
-            <Badge>{activity.category}</Badge>
-            <time>{activity.timestamp}</time>
-          </div>
-        ))}
+          ))
+        )}
       </div>
     </Card>
   );

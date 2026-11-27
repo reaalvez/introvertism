@@ -1,75 +1,69 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { CalendarDays, ChevronRight, Search } from "lucide-react";
-import { fetchTerms } from "@/api/terms";
+import type { ApiTerm } from "@/api/terms";
 import { Badge } from "@/components/ui/Badge";
 import { Card } from "@/components/ui/Card";
-import { ACADEMIC_TERMS, type AcademicTerm } from "@/data/termsData";
 import { cn } from "@/utils/cn";
 
 type TermListCardProps = {
-  selectedTerm: string;
-  onSelectTerm: (term: string) => void;
+  terms: readonly ApiTerm[];
+  selectedTermId: number | null;
+  onSelectTerm: (termId: number) => void;
 };
 
 export function TermListCard({
-  selectedTerm,
+  terms,
+  selectedTermId,
   onSelectTerm,
 }: TermListCardProps) {
-  const [terms, setTerms] = useState<readonly AcademicTerm[]>(ACADEMIC_TERMS);
-
-  useEffect(() => {
-    let cancelled = false;
-    fetchTerms()
-      .then((apiTerms) => {
-        if (cancelled || apiTerms.length === 0) return;
-        const mapped: AcademicTerm[] = apiTerms.map((term) => ({
-          label: term.label,
-          subtitle: term.is_archived
-            ? `${term.semester} · Archived term`
-            : `${term.semester}${term.start_date && term.end_date ? ` · ${term.start_date} to ${term.end_date}` : ""}`,
-          active: term.is_active,
-        }));
-        setTerms(mapped);
-        const active = mapped.find((t) => t.active);
-        if (active) {
-          onSelectTerm(active.label);
-        }
-      })
-      .catch(() => {
-        // Retain fallback terms if API is unreachable.
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [onSelectTerm]);
+  const [query, setQuery] = useState("");
+  const filtered = terms.filter((t) =>
+    `${t.label} ${t.semester} ${t.code}`.toLowerCase().includes(query.toLowerCase()),
+  );
 
   return (
     <Card>
       <div className="card-head">
         <div>
           <h2>Academic terms</h2>
-          <p>{terms.length} configured terms</p>
+          <p>{terms.length} configured terms in PostgreSQL</p>
         </div>
         <Search size={17} />
       </div>
+      <div className="toolbar" style={{ marginBottom: "10px" }}>
+        <div className="search">
+          <Search size={15} />
+          <input
+            placeholder="Filter terms..."
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+        </div>
+      </div>
       <div className="term-list">
-        {terms.map((term) => (
-          <button
-            key={term.label}
-            onClick={() => onSelectTerm(term.label)}
-            className={cn("term-item", selectedTerm === term.label && "active")}
-          >
-            <span className="term-icon">
-              <CalendarDays size={18} />
-            </span>
-            <span>
-              <strong>{term.label}</strong>
-              <small>{term.subtitle}</small>
-            </span>
-            {term.active && <Badge tone="success">Active</Badge>}
-            <ChevronRight size={16} />
-          </button>
-        ))}
+        {filtered.map((term) => {
+          const subtitle = term.is_archived
+            ? `${term.semester} · Archived term`
+            : `${term.semester}${term.start_date && term.end_date ? ` · ${term.start_date} to ${term.end_date}` : ""}`;
+          return (
+            <button
+              type="button"
+              key={term.id}
+              onClick={() => onSelectTerm(term.id)}
+              className={cn("term-item", selectedTermId === term.id && "active")}
+            >
+              <span className="term-icon">
+                <CalendarDays size={18} />
+              </span>
+              <span>
+                <strong>{term.label}</strong>
+                <small>{subtitle}</small>
+              </span>
+              {term.is_active && <Badge tone="success">Active</Badge>}
+              <ChevronRight size={16} />
+            </button>
+          );
+        })}
       </div>
     </Card>
   );

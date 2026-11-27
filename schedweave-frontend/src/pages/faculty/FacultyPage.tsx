@@ -194,38 +194,40 @@ export function FacultyPage() {
           />
         )}
       </div>
-      <div style={{ marginTop: "18px" }}>
-        <Card>
-          <div className="card-head">
-            <div>
-              <h2>Faculty change request queue</h2>
-              <p>Review schedule adjustment requests submitted via the Faculty Portal</p>
-            </div>
-            <Badge
-              tone={
-                changeRequests.some((r) => r.status === "Pending")
-                  ? "warning"
-                  : "success"
-              }
-            >
-              {changeRequests.filter((r) => r.status === "Pending").length} pending
-            </Badge>
+      <Card className="change-request-card">
+        <div className="card-head">
+          <div>
+            <h2>Faculty change request queue</h2>
+            <p>Review schedule adjustment requests submitted via the Faculty Portal</p>
           </div>
-          {changeRequests.length === 0 ? (
-            <p>No faculty change requests for this term.</p>
-          ) : (
-            <div className="activity-list">
-              {changeRequests.map((req) => (
-                <div className="activity-row" key={req.id}>
-                  <span className="avatar">{req.faculty_initials}</span>
-                  <div>
-                    <strong>
-                      {req.faculty_name} · {req.request_type}
-                      {req.course_code ? ` (${req.course_code})` : ""}
-                    </strong>
-                    <p>{req.reason}</p>
-                    <small>{formatRelativeTime(req.created_at)}</small>
-                  </div>
+          <Badge
+            tone={
+              changeRequests.some((r) => r.status === "Pending")
+                ? "warning"
+                : "success"
+            }
+          >
+            {changeRequests.filter((r) => r.status === "Pending").length} pending
+          </Badge>
+        </div>
+        {changeRequests.length === 0 ? (
+          <p className="change-request-empty">
+            No faculty change requests for this term.
+          </p>
+        ) : (
+          <div className="change-request-list">
+            {changeRequests.map((req) => (
+              <div className="change-request-row" key={req.id}>
+                <span className="avatar">{req.faculty_initials}</span>
+                <div className="change-request-body">
+                  <strong>
+                    {req.faculty_name} · {req.request_type}
+                    {req.course_code ? ` (${req.course_code})` : ""}
+                  </strong>
+                  <p>{req.reason}</p>
+                  <time>{formatRelativeTime(req.created_at)}</time>
+                </div>
+                <div className="change-request-actions">
                   <Badge
                     tone={
                       req.status === "Approved"
@@ -238,7 +240,7 @@ export function FacultyPage() {
                     {req.status}
                   </Badge>
                   {req.status === "Pending" && (
-                    <div style={{ display: "flex", gap: "6px" }}>
+                    <>
                       <Button
                         variant="secondary"
                         disabled={saving}
@@ -253,14 +255,14 @@ export function FacultyPage() {
                       >
                         Approve
                       </Button>
-                    </div>
+                    </>
                   )}
                 </div>
-              ))}
-            </div>
-          )}
-        </Card>
-      </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </Card>
       {showAddModal && (
         <div className="modal-backdrop" onMouseDown={() => setShowAddModal(false)}>
           <form

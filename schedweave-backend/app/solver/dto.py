@@ -25,6 +25,10 @@ class MeetingRequirementDTO:
     is_mandatory: bool = True
     is_pinned: bool = False
     pinned_placement: tuple[int, int, int | None, int | None] | None = None
+    units: float = 3.0
+    course_code: str = ""
+    section_label: str = ""
+    meeting_kind: str = "Combined"
 
 
 @dataclass(frozen=True, slots=True)
@@ -37,6 +41,7 @@ class FacultyDTO:
     qualified_course_ids: frozenset[int]
     hard_unavailable_slots: frozenset[tuple[int, int]]
     slot_disutilities: dict[tuple[int, int], int] = field(default_factory=dict)
+    full_name: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,6 +52,7 @@ class RoomDTO:
     building: str
     features: frozenset[str]
     blocked_slots: frozenset[tuple[int, int]] = field(default_factory=frozenset)
+    code: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -64,6 +70,7 @@ class InstanceDTO:
     faculty: tuple[FacultyDTO, ...]
     rooms: tuple[RoomDTO, ...]
     soft_weights: dict[str, int] = field(default_factory=dict)
+    allowed_start_slots: tuple[int, ...] = (0, 2, 4, 6, 10, 12, 14)
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,12 +96,22 @@ class ObjectiveComponents:
 
     @property
     def total_soft_penalty(self) -> float:
-        return (
+        return round(
             self.faculty_preference_penalty
             + self.fairness_penalty
             + self.gap_penalty
             + self.room_use_penalty
-            + self.student_load_penalty
+            + self.student_load_penalty,
+            2,
+        )
+
+    def lexicographic_key(self) -> tuple[int, int, int, float]:
+        """Strict lexicographic comparison key (lower is strictly better)."""
+        return (
+            self.unassigned_count,
+            self.relaxable_violations,
+            self.moved_events,
+            self.total_soft_penalty,
         )
 
 

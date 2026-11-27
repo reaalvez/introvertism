@@ -1,0 +1,242 @@
+"""Unit tests for all SchedWeave OR-Tools CP-SAT, ALNS, Repair, Diagnostics, and Baseline engines."""
+
+import unittest
+
+from app.solver.alns import ALNSConfig, AdaptiveALNSImprover
+from app.solver.baselines.phased_cpsat import PhasedCPSATBaseline
+from app.solver.baselines.plain_ga import PlainGeneticAlgorithmBaseline
+from app.solver.diagnostics import InfeasibilityDiagnosticEngine
+from app.solver.dto import (
+    FacultyDTO,
+    InstanceDTO,
+    MeetingRequirementDTO,
+    PlacementDTO,
+    RoomDTO,
+    SolverStatus,
+)
+from app.solver.model_builder import JointCPSATModelBuilder
+from app.solver.repair import MinimalChangeRepairEngine, RepairSpec
+from app.solver.validator import IndependentScheduleValidator
+
+
+def _build_pilot_instance(*, make_infeasible_lab: bool = False) -> InstanceDTO:
+    rooms = [
+        RoomDTO(
+            room_id=1,
+            room_type="Computer Laboratory",
+            capacity=40,
+            building="ICT Building",
+            features=frozenset({"PCs", "Projector"}),
+            blocked_slots=frozenset({(2, 10)}),  # Wed 13:00 maintenance
+            code="ICT Lab 1",
+        ),
+        RoomDTO(
+            room_id=2,
+            room_type="Computer Laboratory",
+            capacity=35,
+            building="ICT Building",
+            features=frozenset({"PCs", "Smart board"}),
+            code="ICT Lab 2",
+        ),
+        RoomDTO(
+            room_id=3,
+            room_type="Lecture Room",
+            capacity=45,
+            building="Academic Building",
+            features=frozenset({"Projector"}),
+            code="ACAD 302",
+        ),
+    ]
+    if make_infeasible_lab:
+        # Remove all Computer Laboratory rooms so H05 is provably infeasible
+        rooms = [r for r in rooms if r.room_type != "Computer Laboratory"]
+
+    faculty = (
+        FacultyDTO(
+            faculty_id=1,
+            department_id=1,
+            employment_status="FullTime",
+            max_units=18.0,
+            deloading_units=0.0,
+            qualified_course_ids=frozenset({101, 102, 103}),
+            hard_unavailable_slots=frozenset({(4, 14)}),
+            slot_disutilities={(0, 0): 0, (1, 0): 0, (2, 0): 0, (4, 12): 8},
+            full_name="Dr. Maria Santos",
+        ),
+        FacultyDTO(
+            faculty_id=2,
+            department_id=1,
+            employment_status="FullTime",
+            max_units=18.0,
+            deloading_units=0.0,
+            qualified_course_ids=frozenset({101, 102, 104}),
+            hard_unavailable_slots=frozenset(),
+            slot_disutilities={(0, 4): 0, (2, 4): 0},
+            full_name="Prof. Angelo Reyes",
+        ),
+        FacultyDTO(
+            faculty_id=3,
+            department_id=2,
+            employment_status="FullTime",
+            max_units=18.0,
+            deloading_units=0.0,
+            qualified_course_ids=frozenset({103, 104, 105}),
+            hard_unavailable_slots=frozenset(),
+            slot_disutilities={(1, 2): 0, (3, 2): 0},
+            full_name="Prof. Liza Cruz",
+        ),
+    )
+
+    meetings = (
+        MeetingRequirementDTO(1, 1, 101, (10,), 2, "Onsite", "Computer Laboratory", 34, units=3.0, course_code="IT 311"),
+        MeetingRequirementDTO(2, 2, 102, (11,), 2, "Onsite", "Computer Laboratory", 32, units=3.0, course_code="CS 214"),
+        MeetingRequirementDTO(3, 3, 103, (10,), 2, "Onsite", "Computer Laboratory", 34, units=3.0, course_code="IT 325"),
+        MeetingRequirementDTO(4, 4, 104, (12,), 2, "Onsite", "Lecture Room", 35, units=3.0, course_code="CS 221"),
+        MeetingRequirementDTO(5, 5, 105, (12,), 2, "Onsite", "Lecture Room", 35, units=3.0, course_code="GE 108"),
+    )
+
+    return InstanceDTO(
+        term_id=1,
+        timezone="Asia/Manila",
+        input_hash="pilot-hash",
+        policy_hash="policy-hash",
+        slot_granularity_minutes=30,
+        teaching_days=(0, 1, 2, 3, 4),
+        slots_per_day=16,
+        meetings=meetings,
+        faculty=faculty,
+        rooms=tuple(rooms),
+        soft_weights={"S02": 75, "S03": 60, "S04": 45, "S05": 30},
+        allowed_start_slots=(0, 2, 4, 6, 10, 12, 14),
+    )
+
+
+class TestSolverEngines(unittest.TestCase):
+    def setUp(self) -> None:
+        self.instance = _build_pilot_instance()
+        self.validator = IndependentScheduleValidator()
+
+    def test_joint_cpsat_produces_valid_zero_conflict_schedule(self) -> None:
+        builder = JointCPSATModelBuilder()
+        outcome = builder.solve(self.instance, time_limit_seconds=10.0, seed=42)
+        self.assertIn(outcome.status, (SolverStatus.OPTIMAL, SolverStatus.FEASIBLE))
+        self.assertEqual(len(outcome.placements), len(self.instance.meetings))
+        self.assertEqual(outcome.objective.unassigned_count, 0)
+
+        report = self.validator.validate_schedule(self.instance, outcome.placements)
+        self.assertTrue(report.is_valid, report.violations)
+        self.assertEqual(report.hard_conflict_count, 0)
+
+    def test_validator_catches_room_and_faculty_conflicts(self) -> None:
+        # Force two meetings into identical room + faculty + day + slot
+        bad_placements = (
+            PlacementDTO(1, 0, 0, 1, 1, False),
+            PlacementDTO(2, 0, 0, 1, 1, False),
+            PlacementDTO(3, 1, 0, 1, 1, False),
+            PlacementDTO(4, 2, 0, 3, 2, False),
+            PlacementDTO(5, 3, 0, 3, 3, False),
+        )
+        report = self.validator.validate_schedule(self.instance, bad_placements)
+        self.assertFalse(report.is_valid)
+        rule_keys = {v.rule_key for v in report.violations}
+        self.assertIn("H02", rule_keys)
+        self.assertIn("H03", rule_keys)
+
+    def test_adaptive_alns_preserves_monotonic_feasibility(self) -> None:
+        builder = JointCPSATModelBuilder()
+        incumbent = builder.solve(self.instance, time_limit_seconds=5.0, seed=42)
+        checkpoints: list[tuple[int, str, float]] = []
+
+        alns = AdaptiveALNSImprover(
+            config=ALNSConfig(max_iterations=6, subproblem_time_limit_seconds=1.5),
+            model_builder=builder,
+            validator=self.validator,
+        )
+        improved = alns.improve(
+            self.instance,
+            incumbent,
+            remaining_time_seconds=10.0,
+            seed=42,
+            on_checkpoint=lambda it, _el, op, _cand, best, _rew, _msg: checkpoints.append((it, op, best)),
+        )
+        self.assertIn(improved.status, (SolverStatus.OPTIMAL, SolverStatus.FEASIBLE))
+        self.assertLessEqual(
+            improved.objective.lexicographic_key(),
+            incumbent.objective.lexicographic_key(),
+        )
+        self.assertGreaterEqual(len(checkpoints), 2)
+        report = self.validator.validate_schedule(self.instance, improved.placements)
+        self.assertTrue(report.is_valid, report.violations)
+
+    def test_minimal_change_repair_relocates_disrupted_room_with_minimal_moves(self) -> None:
+        builder = JointCPSATModelBuilder()
+        baseline_outcome = builder.solve(self.instance, time_limit_seconds=5.0, seed=42)
+        baseline = baseline_outcome.placements
+
+        # Close room 2 completely (block all slots) and repair only meetings using room 2
+        disrupted_ids = frozenset(p.meeting_id for p in baseline if p.room_id == 2)
+        if not disrupted_ids:
+            disrupted_ids = frozenset({baseline[0].meeting_id})
+            target_room = baseline[0].room_id
+        else:
+            target_room = 2
+
+        all_blocked = frozenset((d, s) for d in range(5) for s in range(18))
+        disrupted_rooms = tuple(
+            RoomDTO(r.room_id, r.room_type, r.capacity, r.building, r.features, all_blocked if r.room_id == target_room else r.blocked_slots, r.code)
+            for r in self.instance.rooms
+        )
+        disrupted_instance = InstanceDTO(
+            term_id=self.instance.term_id,
+            timezone=self.instance.timezone,
+            input_hash=self.instance.input_hash,
+            policy_hash=self.instance.policy_hash,
+            slot_granularity_minutes=self.instance.slot_granularity_minutes,
+            teaching_days=self.instance.teaching_days,
+            slots_per_day=self.instance.slots_per_day,
+            meetings=self.instance.meetings,
+            faculty=self.instance.faculty,
+            rooms=disrupted_rooms,
+            soft_weights=self.instance.soft_weights,
+            allowed_start_slots=self.instance.allowed_start_slots,
+        )
+
+        spec = RepairSpec(
+            baseline_placements=baseline,
+            frozen_meeting_ids=frozenset(),
+            disrupted_meeting_ids=disrupted_ids,
+        )
+        repair_engine = MinimalChangeRepairEngine(model_builder=builder, validator=self.validator)
+        repaired = repair_engine.repair(disrupted_instance, spec, time_limit_seconds=10.0, seed=42)
+
+        self.assertIn(repaired.status, (SolverStatus.OPTIMAL, SolverStatus.FEASIBLE))
+        report = self.validator.validate_schedule(disrupted_instance, repaired.placements)
+        self.assertTrue(report.is_valid, report.violations)
+        moves = repair_engine.classify_moves(spec, repaired.placements)
+        self.assertGreaterEqual(len(moves), len(disrupted_ids))
+        self.assertTrue(all(p.room_id != target_room for p in repaired.placements if p.meeting_id in disrupted_ids))
+
+    def test_diagnostics_proves_infeasibility_with_assumption_core(self) -> None:
+        infeasible_inst = _build_pilot_instance(make_infeasible_lab=True)
+        engine = InfeasibilityDiagnosticEngine(validator=self.validator)
+        diag = engine.diagnose(infeasible_inst, time_limit_seconds=5.0)
+        self.assertEqual(diag.solver_status, SolverStatus.INFEASIBLE)
+        self.assertTrue(diag.is_mathematically_proven)
+        rule_keys = {g.rule_key for g in diag.conflict_groups}
+        self.assertIn("H05", rule_keys)
+        self.assertGreater(len(diag.candidate_relaxations), 0)
+
+    def test_baselines_phased_cpsat_and_plain_ga(self) -> None:
+        phased = PhasedCPSATBaseline().solve(self.instance, time_limit_seconds=10.0, seed=42)
+        self.assertEqual(phased.status, SolverStatus.FEASIBLE)
+        self.assertTrue(self.validator.validate_schedule(self.instance, phased.placements).is_valid)
+
+        ga = PlainGeneticAlgorithmBaseline(population_size=24, max_generations=50).solve(
+            self.instance, time_limit_seconds=5.0, seed=42
+        )
+        self.assertEqual(len(ga.placements), len(self.instance.meetings))
+        self.assertIn(ga.status, (SolverStatus.FEASIBLE, SolverStatus.UNKNOWN))
+
+
+if __name__ == "__main__":
+    unittest.main()

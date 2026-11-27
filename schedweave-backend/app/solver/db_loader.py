@@ -21,7 +21,12 @@ COLOR_BY_ROOM_TYPE = {
     "Lecture Room": "blue",
 }
 
-DEFAULT_START_SLOTS: tuple[int, ...] = (0, 2, 4, 6, 10, 12, 14)
+DEFAULT_START_SLOTS: tuple[int, ...] = (0, 2, 4, 6, 10, 12, 14, 16)
+
+
+def session_meeting_id(mr_id: int, session_index: int) -> int:
+    """Stable meeting_id mapping: session 1 keeps `mr_id`; split sessions 2..k use `mr_id * 1000 + k`."""
+    return mr_id if session_index <= 1 else (mr_id * 1000 + session_index)
 
 
 @dataclass(frozen=True, slots=True)
@@ -221,11 +226,12 @@ def load_term_instance(
             "course_hour_overrides": parsed_overrides,
         }
 
-    # Offerings & Meeting Requirements
+    # Offerings & Meeting Requirements (expanding weekly_count into distinct coupled session DTOs)
     cur.execute(
         """
         SELECT o.id AS offering_id, o.course_id, o.section_id, o.modality, o.is_mandatory,
-               mr.id AS mr_id, mr.meeting_kind, mr.duration_minutes, mr.modality AS mr_modality
+               mr.id AS mr_id, mr.meeting_kind, mr.weekly_count, mr.duration_minutes,
+               mr.modality AS mr_modality, mr.encrypted_payload AS mr_payload
         FROM offerings o
         LEFT JOIN meeting_requirements mr ON mr.offering_id = o.id
         WHERE o.term_id = %s
@@ -233,60 +239,85 @@ def load_term_instance(
         """,
         (term_id,),
     )
+    raw_rows = cur.fetchall()
+
+    # Count total sessions per offering so faculty units are split evenly without double-counting
+    sessions_per_offering: dict[int, int] = {}
+    for row in raw_rows:
+        oid = int(row["offering_id"])
+        wc = max(1, int(row.get("weekly_count") or 1))
+        sessions_per_offering[oid] = sessions_per_offering.get(oid, 0) + wc
+
     meeting_dtos: list[MeetingRequirementDTO] = []
     meeting_meta: dict[int, dict[str, Any]] = {}
 
-    for row in cur.fetchall():
+    for row in raw_rows:
         oid = int(row["offering_id"])
-        mrid = int(row["mr_id"]) if row.get("mr_id") is not None else oid
+        base_mrid = int(row["mr_id"]) if row.get("mr_id") is not None else oid
         cid = int(row["course_id"])
         sid = int(row["section_id"])
         course = courses.get(cid, {"code": f"CRS-{cid}", "title": "Course", "units": 3.0, "required_room_type": "Lecture Room"})
         section = sections.get(sid, {"name": f"SEC-{sid}", "expected_size": 35})
 
+        mr_data: dict[str, Any] = {}
+        if row.get("mr_id") is not None and row.get("mr_payload") is not None:
+            mr_data = decrypt_row(cipher, "meeting_requirements", base_mrid, row["mr_payload"])
+
+        weekly_count = max(1, min(5, int(row.get("weekly_count") or 1)))
         lec_h = float(course.get("lecture_hours", 0.0))
         lab_h = float(course.get("lab_hours", 0.0))
-        dur_min = int(row.get("duration_minutes") or round((lec_h + lab_h) * 60) or 90)
+        default_total_min = round((lec_h + lab_h) * 60 / weekly_count) if (lec_h + lab_h) > 0 else 90
+        dur_min = int(row.get("duration_minutes") or default_total_min)
         dur_slots = max(1, min(18, round(dur_min / max(15, granularity))))
-        req_room_type = str(course.get("required_room_type", "Lecture Room"))
+        req_room_type = str(mr_data.get("required_room_type") or course.get("required_room_type", "Lecture Room"))
+        same_fac_req = bool(mr_data.get("same_faculty_required", True))
         c_code = str(course.get("code", f"CRS-{cid}"))
         color = "gold" if c_code.startswith("GE") else COLOR_BY_ROOM_TYPE.get(req_room_type, "blue")
+        total_off_sessions = max(1, sessions_per_offering.get(oid, weekly_count))
+        per_session_units = float(course.get("units", 3.0)) / total_off_sessions
 
-        pinned_p = pinned_by_meeting_id.get(mrid) if pinned_by_meeting_id else None
-        meeting_dtos.append(
-            MeetingRequirementDTO(
-                meeting_id=mrid,
-                offering_id=oid,
-                course_id=cid,
-                section_ids=(sid,),
-                duration_slots=dur_slots,
-                modality=str(row.get("mr_modality") or row.get("modality") or "Onsite"),
-                required_room_type=req_room_type,
-                expected_size=int(section.get("expected_size", 35)),
-                is_mandatory=bool(row.get("is_mandatory", True)),
-                is_pinned=pinned_p is not None,
-                pinned_placement=pinned_p,
-                units=float(course.get("units", 3.0)),
-                course_code=c_code,
-                section_label=str(section.get("name", f"SEC-{sid}")),
-                meeting_kind=str(row.get("meeting_kind") or "Combined"),
-                default_lecture_hours=lec_h,
-                default_lab_hours=lab_h,
+        for session_idx in range(1, weekly_count + 1):
+            mid = session_meeting_id(base_mrid, session_idx)
+            pinned_p = pinned_by_meeting_id.get(mid) if pinned_by_meeting_id else None
+            meeting_dtos.append(
+                MeetingRequirementDTO(
+                    meeting_id=mid,
+                    offering_id=oid,
+                    course_id=cid,
+                    section_ids=(sid,),
+                    duration_slots=dur_slots,
+                    modality=str(row.get("mr_modality") or row.get("modality") or "Onsite"),
+                    required_room_type=req_room_type,
+                    expected_size=int(section.get("expected_size", 35)),
+                    is_mandatory=bool(row.get("is_mandatory", True)),
+                    is_pinned=pinned_p is not None,
+                    pinned_placement=pinned_p,
+                    units=per_session_units,
+                    course_code=c_code,
+                    section_label=str(section.get("name", f"SEC-{sid}")),
+                    meeting_kind=str(row.get("meeting_kind") or "Combined"),
+                    default_lecture_hours=lec_h,
+                    default_lab_hours=lab_h,
+                    weekly_count=weekly_count,
+                    session_index=session_idx,
+                    same_faculty_required=same_fac_req,
+                )
             )
-        )
-        meeting_meta[mrid] = {
-            "offering_id": oid,
-            "mr_id": row.get("mr_id"),
-            "course_id": cid,
-            "course_code": c_code,
-            "title": str(course.get("title", c_code)),
-            "section": str(section.get("name", f"SEC-{sid}")),
-            "color": color,
-            "duration_slots": dur_slots,
-            "meeting_kind": str(row.get("meeting_kind") or "Combined"),
-            "default_lecture_hours": lec_h,
-            "default_lab_hours": lab_h,
-        }
+            meeting_meta[mid] = {
+                "offering_id": oid,
+                "mr_id": row.get("mr_id"),
+                "course_id": cid,
+                "course_code": c_code,
+                "title": str(course.get("title", c_code)),
+                "section": str(section.get("name", f"SEC-{sid}")),
+                "color": color,
+                "duration_slots": dur_slots,
+                "meeting_kind": str(row.get("meeting_kind") or "Combined"),
+                "default_lecture_hours": lec_h,
+                "default_lab_hours": lab_h,
+                "weekly_count": weekly_count,
+                "session_index": session_idx,
+            }
 
     computed_input_hash = input_hash or sha256_json(
         {"term_id": term_id, "meetings": [m.meeting_id for m in meeting_dtos], "rooms": [r.room_id for r in room_dtos]}
@@ -328,8 +359,12 @@ def load_version_placements(cur: Any, version_id: int) -> tuple[PlacementDTO, ..
         (version_id,),
     )
     placements: list[PlacementDTO] = []
+    seen_mr_counts: dict[int, int] = {}
     for row in cur.fetchall():
-        mid = int(row["meeting_requirement_id"] or row["offering_id"] or row["id"])
+        base_mid = int(row["meeting_requirement_id"] or row["offering_id"] or row["id"])
+        session_idx = seen_mr_counts.get(base_mid, 0) + 1
+        seen_mr_counts[base_mid] = session_idx
+        mid = session_meeting_id(base_mid, session_idx)
         placements.append(
             PlacementDTO(
                 meeting_id=mid,

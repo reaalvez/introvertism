@@ -4,6 +4,7 @@ from collections import defaultdict
 
 from app.solver.dto import (
     InstanceDTO,
+    MeetingRequirementDTO,
     PlacementDTO,
     ValidationReport,
     ValidationViolation,
@@ -370,6 +371,41 @@ class IndependentScheduleValidator:
                             f"Faculty {fac.full_name or fac_id} exceeds max consecutive hours "
                             f"({max_run / 2:.1f}h > {fac.max_consecutive_hours}h) on day {day}."
                         ),
+                    )
+                )
+
+        # H09: Split sessions of the same offering must land on distinct days and share the same professor
+        by_offering: dict[int, list[tuple[MeetingRequirementDTO, PlacementDTO]]] = defaultdict(list)
+        for meeting in instance.meetings:
+            pl = by_meeting.get(meeting.meeting_id)
+            if pl is not None and not pl.is_unassigned:
+                by_offering[meeting.offering_id].append((meeting, pl))
+
+        for off_id, pairs in by_offering.items():
+            if len(pairs) <= 1:
+                continue
+            if len(instance.teaching_days) >= len(pairs):
+                seen_days: set[int] = set()
+                for m, pl in pairs:
+                    if pl.day_index is not None:
+                        if pl.day_index in seen_days:
+                            violations.append(
+                                ValidationViolation(
+                                    rule_key="H09",
+                                    entity_type="offering",
+                                    entity_id=off_id,
+                                    message=f"Split sessions for {m.course_code or off_id} scheduled on the same day ({pl.day_index}).",
+                                )
+                            )
+                        seen_days.add(pl.day_index)
+            coupled_facs = {pl.faculty_id for m, pl in pairs if m.same_faculty_required and pl.faculty_id is not None}
+            if len(coupled_facs) > 1:
+                violations.append(
+                    ValidationViolation(
+                        rule_key="H09",
+                        entity_type="offering",
+                        entity_id=off_id,
+                        message=f"Split sessions for offering {off_id} assigned to different faculty members.",
                     )
                 )
 

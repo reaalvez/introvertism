@@ -327,16 +327,36 @@ def _execute_solver_run(
             time.sleep(step_delay_seconds)
 
     # Execute real OR-Tools CP-SAT / ALNS / Baseline solver
-    outcome = _dispatch_algorithm(
-        algorithm,
-        bundle.instance,
-        time_limit_seconds=float(allocated_seconds),
-        seed=seed,
-        hints=hints,
-        allow_partial=allow_partial,
-        on_checkpoint=on_checkpoint,
-        should_cancel=check_cancel,
-    )
+    try:
+        outcome = _dispatch_algorithm(
+            algorithm,
+            bundle.instance,
+            time_limit_seconds=float(allocated_seconds),
+            seed=seed,
+            hints=hints,
+            allow_partial=allow_partial,
+            on_checkpoint=on_checkpoint,
+            should_cancel=check_cancel,
+        )
+    except Exception as exc:
+        logger.exception("Solver run %s failed unexpectedly", run_code)
+        with db_session() as conn:
+            with conn.cursor() as cur:
+                run_payload["termination_reason"] = f"Solver error: {exc}"
+                r_key, r_blob = encrypt_row(cipher, "solver_runs", run_id, run_payload)
+                cur.execute(
+                    """
+                    UPDATE solver_runs
+                    SET status = 'FAILED',
+                        completed_at = NOW(),
+                        lease_expires_at = NULL,
+                        encryption_key_id = %s,
+                        encrypted_payload = %s
+                    WHERE id = %s;
+                    """,
+                    (r_key, r_blob, run_id),
+                )
+        return "FAILED"
 
     if cancelled_flag or check_cancel():
         with db_session() as conn:
@@ -439,6 +459,8 @@ def _execute_solver_run(
                             "end_time": end_t,
                             "lecture_hours": lec_h,
                             "lab_hours": lab_h,
+                            "session_index": int(meta.get("session_index", 1)),
+                            "weekly_count": int(meta.get("weekly_count", 1)),
                             "color": meta.get("color", "blue"),
                         },
                     )

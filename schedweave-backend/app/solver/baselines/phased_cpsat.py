@@ -127,12 +127,27 @@ class PhasedCPSATBaseline:
         for ivs in sec_day_ivs.values():
             if len(ivs) > 1:
                 m1.AddNoOverlap(ivs)
+
+        # H09 Phase 1: split sessions of same offering on distinct days
+        off_groups: dict[int, list[int]] = defaultdict(list)
+        for m in instance.meetings:
+            off_groups[m.offering_id].append(m.meeting_id)
+        for mids in off_groups.values():
+            if len(mids) > 1 and len(instance.teaching_days) >= len(mids):
+                for d in instance.teaching_days:
+                    day_tvs = [
+                        tv
+                        for (k_mid, k_d, _s), tv in time_vars.items()
+                        if k_mid in mids and k_d == d
+                    ]
+                    if len(day_tvs) > 1:
+                        m1.AddAtMostOne(day_tvs)
         if obj1:
             m1.Minimize(sum(obj1))
 
         s1 = cp_model.CpSolver()
         s1.parameters.max_time_in_seconds = half_budget
-        s1.parameters.random_seed = int(seed)
+        s1.parameters.random_seed = abs(int(seed)) % 2_147_483_647
         s1.parameters.num_search_workers = 1
         st1 = s1.Solve(m1)
         if st1 not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
@@ -204,6 +219,19 @@ class PhasedCPSATBaseline:
         for ivs in fac_day_ivs.values():
             if len(ivs) > 1:
                 m2.AddNoOverlap(ivs)
+        for mids in off_groups.values():
+            if len(mids) > 1:
+                anchor_id = mids[0]
+                for peer_id in mids[1:]:
+                    for fac in instance.faculty:
+                        a_v = fac_vars.get((anchor_id, fac.faculty_id))
+                        p_v = fac_vars.get((peer_id, fac.faculty_id))
+                        if a_v is not None and p_v is not None:
+                            m2.Add(a_v == p_v)
+                        elif a_v is not None:
+                            m2.Add(a_v == 0)
+                        elif p_v is not None:
+                            m2.Add(p_v == 0)
         for fac in instance.faculty:
             terms = fac_load_terms.get(fac.faculty_id, [])
             if terms:
@@ -213,7 +241,7 @@ class PhasedCPSATBaseline:
         m2.Minimize(sum(obj2))
         s2 = cp_model.CpSolver()
         s2.parameters.max_time_in_seconds = half_budget
-        s2.parameters.random_seed = int(seed) + 1
+        s2.parameters.random_seed = (abs(int(seed)) + 1) % 2_147_483_647
         s2.parameters.num_search_workers = 1
         st2 = s2.Solve(m2)
         elapsed = round(time.perf_counter() - started, 4)

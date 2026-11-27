@@ -344,6 +344,44 @@ class JointCPSATModelBuilder:
             if len(vars_at_slot) > 1:
                 model.AddAtMostOne(vars_at_slot)
 
+        # H09: Split weekly sessions of the same offering (e.g., 1h+1h or 1.5h+1.5h)
+        # must land on distinct days and share the same professor when required.
+        meetings_by_offering: dict[int, list[MeetingRequirementDTO]] = defaultdict(list)
+        for m in instance.meetings:
+            meetings_by_offering[m.offering_id].append(m)
+
+        for off_meetings in meetings_by_offering.values():
+            if len(off_meetings) <= 1:
+                continue
+            # Distinct days for split sessions of the same offering (when enough teaching days exist)
+            if len(instance.teaching_days) >= len(off_meetings):
+                for d in instance.teaching_days:
+                    day_tvs = [
+                        tv
+                        for m in off_meetings
+                        for (k_mid, k_d, _s), tv in time_vars.items()
+                        if k_mid == m.meeting_id and k_d == d
+                    ]
+                    if len(day_tvs) > 1:
+                        model.AddAtMostOne(day_tvs)
+
+            # Same faculty across coupled split sessions
+            coupled = [m for m in off_meetings if m.same_faculty_required]
+            if len(coupled) > 1:
+                anchor = coupled[0]
+                anchor_fids = {fid for (k_mid, fid) in fac_vars if k_mid == anchor.meeting_id}
+                for peer in coupled[1:]:
+                    peer_fids = {fid for (k_mid, fid) in fac_vars if k_mid == peer.meeting_id}
+                    for fid in anchor_fids | peer_fids:
+                        a_var = fac_vars.get((anchor.meeting_id, fid))
+                        p_var = fac_vars.get((peer.meeting_id, fid))
+                        if a_var is not None and p_var is not None:
+                            model.Add(a_var == p_var)
+                        elif a_var is not None:
+                            model.Add(a_var == 0)
+                        elif p_var is not None:
+                            model.Add(p_var == 0)
+
         # H06: Faculty maximum consecutive teaching hours (rolling window — allows up to 9h straight if configured)
         for fac in instance.faculty:
             max_consec_slots = max(2, fac.max_consecutive_hours * 2)
@@ -388,7 +426,7 @@ class JointCPSATModelBuilder:
 
         solver = cp_model.CpSolver()
         solver.parameters.max_time_in_seconds = max(0.5, float(time_limit_seconds))
-        solver.parameters.random_seed = int(seed)
+        solver.parameters.random_seed = abs(int(seed)) % 2_147_483_647
         solver.parameters.num_search_workers = max(1, int(num_workers))
 
         cp_status = solver.Solve(model)

@@ -31,6 +31,9 @@ class MeetingRequirementDTO:
     meeting_kind: str = "Combined"
     default_lecture_hours: float = 0.0
     default_lab_hours: float = 0.0
+    weekly_count: int = 1
+    session_index: int = 1
+    same_faculty_required: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -56,9 +59,11 @@ def resolve_meeting_hours_and_slots(
 ) -> tuple[float, float, int]:
     """Resolve effective (lecture_hours, lab_hours, duration_slots) for a meeting + faculty pair.
 
-    Supports prof-specific LEC/LAB hour customization and long continuous blocks (up to 9 hours / 18 half-hour slots).
+    Supports prof-specific LEC/LAB hour customization, split weekly sessions (e.g. 2x1h or 2x1.5h),
+    and long continuous blocks (up to 9 hours / 18 half-hour slots).
     """
     gran = max(15, slot_granularity_minutes)
+    split = max(1, int(meeting.weekly_count))
     override = faculty.course_hour_overrides.get(meeting.course_id) if faculty is not None else None
     if override is not None:
         lec_h, lab_h = max(0.0, float(override[0])), max(0.0, float(override[1]))
@@ -69,11 +74,12 @@ def resolve_meeting_hours_and_slots(
         else:
             total_h = lec_h + lab_h
         if total_h > 0:
-            slots = max(1, min(18, round((total_h * 60.0) / gran)))
-            return (lec_h, lab_h, slots)
+            per_session_h = total_h / split
+            slots = max(1, min(18, round((per_session_h * 60.0) / gran)))
+            return (round(lec_h / split, 2), round(lab_h / split, 2), slots)
 
-    lec_h = max(0.0, float(meeting.default_lecture_hours))
-    lab_h = max(0.0, float(meeting.default_lab_hours))
+    lec_h = round(max(0.0, float(meeting.default_lecture_hours)) / split, 2)
+    lab_h = round(max(0.0, float(meeting.default_lab_hours)) / split, 2)
     return (lec_h, lab_h, max(1, min(18, meeting.duration_slots)))
 
 
@@ -103,7 +109,7 @@ class InstanceDTO:
     faculty: tuple[FacultyDTO, ...]
     rooms: tuple[RoomDTO, ...]
     soft_weights: dict[str, int] = field(default_factory=dict)
-    allowed_start_slots: tuple[int, ...] = (0, 2, 4, 6, 10, 12, 14)
+    allowed_start_slots: tuple[int, ...] = (0, 2, 4, 6, 10, 12, 14, 16)
 
 
 @dataclass(frozen=True, slots=True)

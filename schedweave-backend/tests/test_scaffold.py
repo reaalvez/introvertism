@@ -1,4 +1,4 @@
-"""Smoke and contract verification tests for the SchedWeave backend scaffold."""
+"""End-to-end crypto, contract, and live seeded API tests for SchedWeave backend."""
 
 import unittest
 
@@ -11,6 +11,7 @@ from app.core.crypto import (
     generate_key_b64,
 )
 from app.core.exceptions import EncryptionError
+from app.db.seed import DEFAULT_DEV_PASSWORD, seed_database
 from app.main import create_app
 
 
@@ -27,7 +28,7 @@ class TestAES256GCMCipher(unittest.TestCase):
         blob_a = self.cipher.encrypt_json(payload, context=ctx)
         blob_b = self.cipher.encrypt_json(payload, context=ctx)
 
-        self.assertNotEqual(blob_a, blob_b)  # Fresh random 96-bit nonce every time
+        self.assertNotEqual(blob_a, blob_b)
         self.assertEqual(self.cipher.decrypt_json(blob_a, context=ctx), payload)
         self.assertEqual(self.cipher.decrypt_json(blob_b, context=ctx), payload)
 
@@ -57,10 +58,27 @@ class TestAES256GCMCipher(unittest.TestCase):
         self.assertNotEqual(idx1, idx_other)
 
 
-class TestScaffoldAPI(unittest.TestCase):
-    def setUp(self) -> None:
-        self.app = create_app()
-        self.client = TestClient(self.app)
+class TestLiveSeededAPI(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        seed_database()
+        cls.app = create_app()
+        cls.client = TestClient(cls.app)
+
+        login_res = cls.client.post(
+            "/api/v1/auth/login",
+            json={"email": "admin@prmsu.edu.ph", "password": DEFAULT_DEV_PASSWORD},
+        )
+        assert login_res.status_code == 200, login_res.text
+        cls.admin_token = login_res.json()["access_token"]
+        cls.admin_headers = {"Authorization": f"Bearer {cls.admin_token}"}
+
+        fac_login = cls.client.post(
+            "/api/v1/auth/login",
+            json={"email": "msantos@prmsu.edu.ph", "password": DEFAULT_DEV_PASSWORD},
+        )
+        assert fac_login.status_code == 200, fac_login.text
+        cls.faculty_headers = {"Authorization": f"Bearer {fac_login.json()['access_token']}"}
 
     def test_root_and_health_endpoints(self) -> None:
         root_res = self.client.get("/")
@@ -74,38 +92,122 @@ class TestScaffoldAPI(unittest.TestCase):
         self.assertEqual(body["timezone"], "Asia/Manila")
         self.assertIn("AES-256-GCM", body["encryption"])
 
-    def test_prd_v1_routes_registered_in_openapi(self) -> None:
-        schema = self.app.openapi()
-        paths = set(schema["paths"].keys())
-        expected_prd_paths = {
-            "/api/v1/imports/preview",
-            "/api/v1/imports/commit",
-            "/api/v1/terms/{term_id}/instances",
-            "/api/v1/solver-runs",
-            "/api/v1/solver-runs/{run_id}",
-            "/api/v1/solver-runs/{run_id}/cancel",
-            "/api/v1/schedules/{version_id}",
-            "/api/v1/schedules/{version_id}/overrides",
-            "/api/v1/schedules/{version_id}/submit-review",
-            "/api/v1/schedules/{version_id}/approve",
-            "/api/v1/schedules/{version_id}/publish",
-            "/api/v1/disruptions",
-            "/api/v1/repairs",
-            "/api/v1/repairs/{run_id}/diff",
-            "/api/v1/exports/{version_id}.xlsx",
-            "/api/v1/experiments",
-        }
-        self.assertTrue(expected_prd_paths.issubset(paths))
-
-    def test_scaffold_route_returns_structured_501(self) -> None:
-        res = self.client.get("/api/v1/catalog/courses")
-        self.assertEqual(res.status_code, 501)
-        self.assertEqual(res.json()["error"]["code"], "NOT_IMPLEMENTED")
-
     def test_protected_route_requires_bearer_token(self) -> None:
         res = self.client.get("/api/v1/terms")
         self.assertEqual(res.status_code, 401)
         self.assertEqual(res.json()["error"]["code"], "UNAUTHORIZED")
+
+    def test_dashboard_audit_and_notifications(self) -> None:
+        overview = self.client.get("/api/v1/dashboard/overview", headers=self.admin_headers)
+        self.assertEqual(overview.status_code, 200, overview.text)
+        self.assertGreater(overview.json()["metrics"]["placed_events"], 0)
+        self.assertIsNotNone(overview.json()["active_solver_job"])
+
+        readiness = self.client.get("/api/v1/dashboard/readiness", headers=self.admin_headers)
+        self.assertEqual(readiness.status_code, 200, readiness.text)
+        self.assertEqual(len(readiness.json()["steps"]), 5)
+
+        activity = self.client.get("/api/v1/dashboard/activity", headers=self.admin_headers)
+        self.assertEqual(activity.status_code, 200)
+        self.assertGreaterEqual(len(activity.json()), 4)
+
+        audit = self.client.get("/api/v1/audit/events", headers=self.admin_headers)
+        self.assertEqual(audit.status_code, 200)
+
+        notifs = self.client.get("/api/v1/notifications", headers=self.admin_headers)
+        self.assertEqual(notifs.status_code, 200)
+        self.assertGreaterEqual(len(notifs.json()), 1)
+
+    def test_terms_catalog_faculty_rooms_and_policies(self) -> None:
+        terms = self.client.get("/api/v1/terms", headers=self.admin_headers)
+        self.assertEqual(terms.status_code, 200)
+        self.assertGreaterEqual(len(terms.json()), 3)
+        active_term = terms.json()[0]
+        term_id = active_term["id"]
+
+        instances = self.client.get(f"/api/v1/terms/{term_id}/instances", headers=self.admin_headers)
+        self.assertEqual(instances.status_code, 200)
+        self.assertGreaterEqual(len(instances.json()), 1)
+
+        for path in (
+            "/api/v1/catalog/departments",
+            "/api/v1/catalog/programs",
+            "/api/v1/catalog/courses",
+            "/api/v1/catalog/sections",
+            "/api/v1/catalog/offerings",
+            "/api/v1/faculty",
+            "/api/v1/rooms",
+            "/api/v1/policies",
+        ):
+            res = self.client.get(path, headers=self.admin_headers)
+            self.assertEqual(res.status_code, 200, f"{path}: {res.text}")
+            self.assertGreater(len(res.json()), 0, f"{path} returned empty list")
+
+    def test_schedules_solver_runs_repairs_diagnostics_analytics_benchmarks_portal(self) -> None:
+        terms = self.client.get("/api/v1/terms", headers=self.admin_headers).json()
+        term_id = terms[0]["id"]
+
+        # Schedules & versions & CSV export
+        detail = self.client.get("/api/v1/schedules/active/detail", headers=self.admin_headers)
+        self.assertEqual(detail.status_code, 200, detail.text)
+        version_id = detail.json()["version"]["id"]
+        self.assertGreater(len(detail.json()["events"]), 0)
+
+        exp_meta = self.client.get(f"/api/v1/exports/{version_id}.xlsx", headers=self.admin_headers)
+        self.assertEqual(exp_meta.status_code, 200, exp_meta.text)
+        csv_dl = self.client.get(f"/api/v1/exports/{version_id}/download.csv", headers=self.admin_headers)
+        self.assertEqual(csv_dl.status_code, 200)
+        self.assertIn("Course Code", csv_dl.text)
+
+        # Solver runs & metrics
+        runs = self.client.get("/api/v1/solver-runs", headers=self.admin_headers)
+        self.assertEqual(runs.status_code, 200)
+        self.assertGreater(len(runs.json()), 0)
+        run_id = runs.json()[0]["id"]
+        metrics = self.client.get(f"/api/v1/solver-runs/{run_id}/metrics", headers=self.admin_headers)
+        self.assertEqual(metrics.status_code, 200)
+        self.assertGreater(len(metrics.json()), 0)
+
+        # Disruptions & diagnostics
+        dis = self.client.get("/api/v1/disruptions", headers=self.admin_headers)
+        self.assertEqual(dis.status_code, 200, dis.text)
+        self.assertIsNotNone(dis.json()["baseline"])
+
+        diag = self.client.get("/api/v1/diagnostics/active/summary", headers=self.admin_headers)
+        self.assertEqual(diag.status_code, 200, diag.text)
+        self.assertGreater(len(diag.json()["conflict_rule_groups"]), 0)
+
+        precheck = self.client.post(f"/api/v1/diagnostics/precheck/{term_id}", headers=self.admin_headers)
+        self.assertEqual(precheck.status_code, 200)
+
+        # Analytics
+        for path in (
+            "/api/v1/analytics/summary",
+            "/api/v1/analytics/workload",
+            "/api/v1/analytics/room-utilization",
+            "/api/v1/analytics/conflict-heatmap",
+        ):
+            res = self.client.get(path, headers=self.admin_headers)
+            self.assertEqual(res.status_code, 200, f"{path}: {res.text}")
+
+        # Experiments & CSV export
+        exps = self.client.get("/api/v1/experiments", headers=self.admin_headers)
+        self.assertEqual(exps.status_code, 200, exps.text)
+        self.assertGreater(len(exps.json()), 0)
+        exp_id = exps.json()[0]["id"]
+        exp_csv = self.client.get(f"/api/v1/exports/experiments/{exp_id}/download.csv", headers=self.admin_headers)
+        self.assertEqual(exp_csv.status_code, 200)
+        self.assertIn("Algorithm", exp_csv.text)
+
+        # Faculty Portal
+        for path in (
+            "/api/v1/portal/schedule",
+            "/api/v1/portal/workload",
+            "/api/v1/portal/preferences",
+            "/api/v1/portal/requests",
+        ):
+            res = self.client.get(path, headers=self.faculty_headers)
+            self.assertEqual(res.status_code, 200, f"{path}: {res.text}")
 
 
 if __name__ == "__main__":

@@ -1,3 +1,4 @@
+import { canAccessPage } from "@/config/roles";
 import { AnalyticsPage } from "@/pages/analytics/AnalyticsPage";
 import { BenchmarksPage } from "@/pages/benchmarks/BenchmarksPage";
 import { CatalogPage } from "@/pages/catalog/CatalogPage";
@@ -12,16 +13,30 @@ import { RoomsPage } from "@/pages/rooms/RoomsPage";
 import { TermsPage } from "@/pages/terms/TermsPage";
 import { WorkspacePage } from "@/pages/workspace/WorkspacePage";
 import type { PageId } from "@/types/navigation";
+import type { Role } from "@/types/role";
 
 type PageRendererProps = {
   page: PageId;
+  role: Role;
+  allowedPages: readonly PageId[];
   onNavigate: (page: PageId) => void;
 };
 
-export function PageRenderer({ page, onNavigate }: PageRendererProps) {
+export function PageRenderer({
+  page,
+  role,
+  allowedPages,
+  onNavigate,
+}: PageRendererProps) {
+  if (!canAccessPage(role, page)) {
+    return null;
+  }
+
   switch (page) {
     case "dashboard":
-      return <DashboardPage onNavigate={onNavigate} />;
+      return (
+        <DashboardPage allowedPages={allowedPages} onNavigate={onNavigate} />
+      );
     case "terms":
       return <TermsPage />;
     case "catalog":

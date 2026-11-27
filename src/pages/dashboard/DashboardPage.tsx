@@ -9,10 +9,16 @@ import { RecentActivityCard } from "@/pages/dashboard/RecentActivityCard";
 import type { PageId } from "@/types/navigation";
 
 type DashboardPageProps = {
+  allowedPages: readonly PageId[];
   onNavigate: (page: PageId) => void;
 };
 
-export function DashboardPage({ onNavigate }: DashboardPageProps) {
+export function DashboardPage({
+  allowedPages,
+  onNavigate,
+}: DashboardPageProps) {
+  const canOpenWorkspace = allowedPages.includes("workspace");
+
   return (
     <>
       <PageHeader
@@ -33,10 +39,16 @@ export function DashboardPage({ onNavigate }: DashboardPageProps) {
       </div>
       <DashboardMetrics />
       <div className="dashboard-grid">
-        <ReadinessCard onOpenWorkspace={() => onNavigate("workspace")} />
+        <ReadinessCard
+          canOpenWorkspace={canOpenWorkspace}
+          onOpenWorkspace={() => onNavigate("workspace")}
+        />
         <ActiveSolverJobCard />
         <RecentActivityCard />
-        <AttentionNeededCard onNavigate={onNavigate} />
+        <AttentionNeededCard
+          allowedPages={allowedPages}
+          onNavigate={onNavigate}
+        />
       </div>
     </>
   );

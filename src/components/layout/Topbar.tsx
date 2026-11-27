@@ -1,24 +1,21 @@
 import { Bell, ChevronDown, LogOut, Menu, Search } from "lucide-react";
-import { Select } from "@/components/ui/Select";
-import { ROLE_AVATARS, ROLES } from "@/config/roles";
-import type { Role } from "@/types/role";
+import type { AuthUser } from "@/types/auth";
 
 type TopbarProps = {
-  role: Role;
+  user: AuthUser;
   onOpenMobile: () => void;
-  onRoleChange: (role: Role) => void;
   onLogout: () => void;
 };
 
-export function Topbar({
-  role,
-  onOpenMobile,
-  onRoleChange,
-  onLogout,
-}: TopbarProps) {
+export function Topbar({ user, onOpenMobile, onLogout }: TopbarProps) {
   return (
     <header className="topbar">
-      <button className="menu-btn" onClick={onOpenMobile}>
+      <button
+        type="button"
+        className="menu-btn"
+        onClick={onOpenMobile}
+        aria-label="Open navigation"
+      >
         <Menu size={20} />
       </button>
       <div className="term-context">
@@ -27,25 +24,31 @@ export function Topbar({
         <ChevronDown size={14} />
       </div>
       <div className="top-actions">
-        <button className="icon-btn">
+        <button type="button" className="icon-btn" aria-label="Search">
           <Search size={18} />
         </button>
-        <button className="icon-btn bell">
+        <button
+          type="button"
+          className="icon-btn bell"
+          aria-label="Notifications"
+        >
           <Bell size={18} />
           <i />
         </button>
-        <div className="role-switch">
-          <span className="avatar">{ROLE_AVATARS[role]}</span>
-          <Select
-            value={role}
-            onChange={(value) => onRoleChange(value as Role)}
-          >
-            {ROLES.map((item) => (
-              <option key={item}>{item}</option>
-            ))}
-          </Select>
+        <div className="role-switch user-identity">
+          <span className="avatar">{user.avatar}</span>
+          <div className="user-meta">
+            <strong>{user.role}</strong>
+            <small>{user.email}</small>
+          </div>
         </div>
-        <button className="icon-btn" title="Sign out" onClick={onLogout}>
+        <button
+          type="button"
+          className="icon-btn"
+          title="Sign out"
+          aria-label="Sign out"
+          onClick={onLogout}
+        >
           <LogOut size={18} />
         </button>
       </div>

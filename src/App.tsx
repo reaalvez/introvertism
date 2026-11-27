@@ -5,23 +5,33 @@ import { usePageNavigation } from "@/hooks/usePageNavigation";
 import { LoginPage } from "@/pages/login/LoginPage";
 
 function App() {
-  const { loggedIn, role, setRole, login, logout } = useAuthState();
-  const { page, allowedPages, setPage } = usePageNavigation(role);
+  const { user, login, logout } = useAuthState();
+  const { page, allowedPages, redirectedFrom, setPage, resetToLogin } =
+    usePageNavigation(user);
 
-  if (!loggedIn) {
-    return <LoginPage onLogin={login} />;
+  const handleLogout = () => {
+    resetToLogin();
+    logout();
+  };
+
+  if (!user || !page) {
+    return <LoginPage onLogin={login} redirectedFrom={redirectedFrom} />;
   }
 
   return (
     <AppShell
       activePage={page}
       allowedPages={allowedPages}
-      role={role}
+      user={user}
       onSelectPage={setPage}
-      onRoleChange={setRole}
-      onLogout={logout}
+      onLogout={handleLogout}
     >
-      <PageRenderer page={page} onNavigate={setPage} />
+      <PageRenderer
+        page={page}
+        role={user.role}
+        allowedPages={allowedPages}
+        onNavigate={setPage}
+      />
     </AppShell>
   );
 }

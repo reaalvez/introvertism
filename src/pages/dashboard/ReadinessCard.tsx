@@ -5,10 +5,14 @@ import { READINESS_STEPS } from "@/data/dashboardData";
 import { cn } from "@/utils/cn";
 
 type ReadinessCardProps = {
+  canOpenWorkspace: boolean;
   onOpenWorkspace: () => void;
 };
 
-export function ReadinessCard({ onOpenWorkspace }: ReadinessCardProps) {
+export function ReadinessCard({
+  canOpenWorkspace,
+  onOpenWorkspace,
+}: ReadinessCardProps) {
   return (
     <Card className="span-2">
       <div className="card-head">
@@ -36,9 +40,15 @@ export function ReadinessCard({ onOpenWorkspace }: ReadinessCardProps) {
           </div>
         ))}
       </div>
-      <button className="text-action" onClick={onOpenWorkspace}>
-        Open review workspace <ArrowRight size={14} />
-      </button>
+      {canOpenWorkspace && (
+        <button
+          type="button"
+          className="text-action"
+          onClick={onOpenWorkspace}
+        >
+          Open review workspace <ArrowRight size={14} />
+        </button>
+      )}
     </Card>
   );
 }

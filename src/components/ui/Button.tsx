@@ -9,6 +9,7 @@ type ButtonProps = {
   icon?: ReactNode;
   onClick?: () => void;
   disabled?: boolean;
+  type?: "button" | "submit" | "reset";
 };
 
 export function Button({
@@ -17,9 +18,11 @@ export function Button({
   icon,
   onClick,
   disabled = false,
+  type = "button",
 }: ButtonProps) {
   return (
     <button
+      type={type}
       disabled={disabled}
       onClick={onClick}
       className={cn("btn", `btn-${variant}`)}

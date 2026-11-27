@@ -2,16 +2,15 @@ import type { ReactNode } from "react";
 import { Sidebar } from "@/components/layout/Sidebar";
 import { Topbar } from "@/components/layout/Topbar";
 import { useSidebarState } from "@/hooks/useSidebarState";
+import type { AuthUser } from "@/types/auth";
 import type { PageId } from "@/types/navigation";
-import type { Role } from "@/types/role";
 import { cn } from "@/utils/cn";
 
 type AppShellProps = {
   activePage: PageId;
   allowedPages: readonly PageId[];
-  role: Role;
+  user: AuthUser;
   onSelectPage: (page: PageId) => void;
-  onRoleChange: (role: Role) => void;
   onLogout: () => void;
   children: ReactNode;
 };
@@ -19,9 +18,8 @@ type AppShellProps = {
 export function AppShell({
   activePage,
   allowedPages,
-  role,
+  user,
   onSelectPage,
-  onRoleChange,
   onLogout,
   children,
 }: AppShellProps) {
@@ -37,6 +35,7 @@ export function AppShell({
     <div className="app-shell">
       {mobileOpen && (
         <button
+          type="button"
           className="mobile-overlay"
           onClick={closeMobile}
           aria-label="Close navigation"
@@ -51,12 +50,7 @@ export function AppShell({
         onToggleCollapsed={toggleCollapsed}
       />
       <div className={cn("main-wrap", collapsed && "wide")}>
-        <Topbar
-          role={role}
-          onOpenMobile={openMobile}
-          onRoleChange={onRoleChange}
-          onLogout={onLogout}
-        />
+        <Topbar user={user} onOpenMobile={openMobile} onLogout={onLogout} />
         <main className="content">{children}</main>
       </div>
     </div>

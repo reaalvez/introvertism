@@ -1,10 +1,8 @@
-import { Badge } from "@/components/ui/Badge";
-
 export function LoginBrandPanel() {
   return (
     <section className="login-brand">
       <div className="brand-mark">
-        <img src="/assets/prmsu-seal.png" />
+        <img src="/assets/prmsu-seal.png" alt="PRMSU seal" />
         <span>
           <strong>SchedWeave</strong>
           <small>PRMSU Sta. Cruz</small>

@@ -51,6 +51,20 @@
 .event:hover{transform:translateY(-1px);box-shadow:0 3px 10px rgba(16,36,72,.12)}
 .event-top{display:flex;align-items:center;justify-content:space-between;gap:6px;width:100%;font-size:8px;font-weight:700}
 .event-top time{font-weight:600;opacity:.75;white-space:nowrap}
+.course-hours-panel{margin-top:16px;padding-top:16px;border-top:1px solid var(--line)}
+.course-hours-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:10px}
+.course-hours-head h3{font-size:12px;margin:0}
+.course-hours-head p{font-size:10px;color:var(--muted);margin:2px 0 0}
+.course-hours-controls{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.course-hours-controls label{display:flex;align-items:center;gap:6px;font-size:10px;color:var(--muted)}
+.course-hours-controls input{width:56px;height:30px;padding:4px 6px;border:1px solid #d7dde6;border-radius:6px;font-size:11px;background:#fbfcfe}
+.course-hours-list{display:flex;flex-direction:column;gap:6px}
+.course-hours-row{display:grid;grid-template-columns:minmax(140px,1fr) 74px 74px 82px auto;gap:8px;align-items:center;padding:8px 10px;background:#f8fafc;border:1px solid #e7ecf2;border-radius:7px}
+.course-hours-row>div{display:flex;flex-direction:column;min-width:0}
+.course-hours-row strong{font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.course-hours-row small{font-size:9px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.course-hours-row label{display:flex;flex-direction:column;gap:2px;font-size:9px;color:var(--muted)}
+.course-hours-row input{height:28px;padding:3px 6px;border:1px solid #d7dde6;border-radius:5px;font-size:11px;background:#fff;width:100%}
 
 @media(max-width:1100px){
   .metrics-grid{grid-template-columns:repeat(2,1fr)}.faculty-layout,.generate-layout{grid-template-columns:1fr}.dashboard-grid{grid-template-columns:1fr}.diagnostic-layout{grid-template-columns:1fr}.constraint-row{grid-template-columns:42px 1fr 65px}.constraint-row>.locked,.constraint-row>.weight{grid-column:2/-1}.login-brand h1{font-size:34px}

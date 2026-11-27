@@ -11,6 +11,17 @@ type TimetableGridProps = {
   onSelectEvent: (event: EditableScheduleEvent) => void;
 };
 
+function formatHoursTag(event: EditableScheduleEvent): string {
+  const parts: string[] = [`${event.durationHours}h`];
+  if (event.lectureHours !== null && event.labHours !== null && event.lectureHours + event.labHours > 0) {
+    const breakdown: string[] = [];
+    if (event.lectureHours > 0) breakdown.push(`${event.lectureHours}L`);
+    if (event.labHours > 0) breakdown.push(`${event.labHours}Lab`);
+    if (breakdown.length > 0) parts.push(breakdown.join("/"));
+  }
+  return parts.join(" · ");
+}
+
 export function TimetableGrid({
   events,
   dayDates,
@@ -87,7 +98,9 @@ export function TimetableGrid({
                     <small>
                       {event.section} · {event.room}
                     </small>
-                    <small>{event.faculty}</small>
+                    <small>
+                      {event.faculty} · {formatHoursTag(event)}
+                    </small>
                   </button>
                 ))}
               </div>

@@ -30,6 +30,9 @@ export type EditableScheduleEvent = {
   day: string;
   time: string;
   endTime: string;
+  durationHours: number;
+  lectureHours: number | null;
+  labHours: number | null;
   isPinned: boolean;
   color: "blue" | "gold" | "teal" | "violet";
 };
@@ -50,6 +53,9 @@ function toEditable(ev: ApiScheduleEvent): EditableScheduleEvent {
         : "Monday",
     time: ev.start_time ?? "08:00",
     endTime: ev.end_time ?? "",
+    durationHours: Math.round(((ev.duration_slots ?? 3) / 2) * 10) / 10,
+    lectureHours: ev.lecture_hours ?? null,
+    labHours: ev.lab_hours ?? null,
     isPinned: ev.is_pinned,
     color: ev.color,
   };

@@ -14,6 +14,9 @@ export type ApiScheduleEvent = {
   day_index: number | null;
   start_time: string | null;
   end_time: string | null;
+  duration_slots?: number;
+  lecture_hours?: number | null;
+  lab_hours?: number | null;
   is_pinned: boolean;
   is_unassigned: boolean;
   color: "blue" | "gold" | "teal" | "violet";

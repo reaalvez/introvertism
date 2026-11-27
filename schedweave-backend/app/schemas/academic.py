@@ -8,8 +8,8 @@ class AcademicDayConfig(BaseModel):
     day_index: int = Field(ge=0, le=6)
     day_name: str
     is_teaching_day: bool = True
-    start_time: time = time(7, 30)
-    end_time: time = time(18, 0)
+    start_time: time = time(8, 0)
+    end_time: time = time(17, 0)
     breaks: list[dict[str, str]] = Field(default_factory=list)
 
 
@@ -21,7 +21,23 @@ class TermCreate(BaseModel):
     start_date: date | None = None
     end_date: date | None = None
     slot_granularity_minutes: int = Field(default=30, ge=15, le=120)
+    campus_start: str = "08:00"
+    campus_end: str = "17:00"
+    is_active: bool = False
     academic_days: list[AcademicDayConfig] = Field(default_factory=list)
+
+
+class TermUpdate(BaseModel):
+    label: str | None = None
+    semester: str | None = None
+    timezone: str | None = None
+    start_date: date | None = None
+    end_date: date | None = None
+    slot_granularity_minutes: int | None = Field(default=None, ge=15, le=120)
+    campus_start: str | None = None
+    campus_end: str | None = None
+    is_active: bool | None = None
+    teaching_day_indices: list[int] | None = None
 
 
 class TermRead(TermCreate):
@@ -30,6 +46,14 @@ class TermRead(TermCreate):
     is_archived: bool
     official_version_id: int | None = None
     revision: int
+    total_teaching_slots: int = 0
+
+
+class DepartmentRead(BaseModel):
+    id: int
+    code: str
+    name: str
+    college: str
 
 
 class ProgramCreate(BaseModel):
@@ -42,6 +66,10 @@ class ProgramCreate(BaseModel):
 class ProgramRead(ProgramCreate):
     id: int
     readiness_status: Literal["Draft", "Review", "Ready"]
+    department_name: str = ""
+    department_code: str = ""
+    offerings_count: int = 0
+    sections_count: int = 0
 
 
 class CourseCreate(BaseModel):
@@ -57,6 +85,8 @@ class CourseCreate(BaseModel):
 
 class CourseRead(CourseCreate):
     id: int
+    program_code: str = "All Programs"
+    department_code: str = ""
 
 
 class SectionCreate(BaseModel):
@@ -70,6 +100,9 @@ class SectionCreate(BaseModel):
 
 class SectionRead(SectionCreate):
     id: int
+    program_code: str = ""
+    offerings_count: int = 0
+    status_label: str = "Complete"
 
 
 class MeetingRequirementCreate(BaseModel):
@@ -93,3 +126,5 @@ class OfferingCreate(BaseModel):
 
 class OfferingRead(OfferingCreate):
     id: int
+    course_code: str = ""
+    section_name: str = ""

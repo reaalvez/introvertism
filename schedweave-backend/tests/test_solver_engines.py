@@ -237,6 +237,84 @@ class TestSolverEngines(unittest.TestCase):
         self.assertEqual(len(ga.placements), len(self.instance.meetings))
         self.assertIn(ga.status, (SolverStatus.FEASIBLE, SolverStatus.UNKNOWN))
 
+    def test_professor_specific_lec_lab_hours_and_long_straight_blocks(self) -> None:
+        from app.solver.dto import resolve_meeting_hours_and_slots
+
+        rooms = (
+            RoomDTO(1, "Flexible Space", 35, "Research Building", frozenset(), frozenset(), "Innovation Hub"),
+            RoomDTO(2, "Computer Laboratory", 40, "ICT Building", frozenset(), frozenset(), "ICT Lab 1"),
+        )
+        # Prof A teaches course 201 as 1L + 7Lab = 8h straight (max_consecutive=9h)
+        # Prof B teaches course 201 as 2L + 2Lab = 4h straight (max_consecutive=6h), and course 202 as 2L + 4Lab = 6h straight
+        faculty = (
+            FacultyDTO(
+                faculty_id=1,
+                department_id=1,
+                employment_status="FullTime",
+                max_units=18.0,
+                deloading_units=0.0,
+                qualified_course_ids=frozenset({201}),
+                hard_unavailable_slots=frozenset(),
+                slot_disutilities={(0, 0): 0},
+                full_name="Dr. Long Block",
+                max_consecutive_hours=9,
+                course_hour_overrides={201: (1.0, 7.0)},
+            ),
+            FacultyDTO(
+                faculty_id=2,
+                department_id=1,
+                employment_status="FullTime",
+                max_units=18.0,
+                deloading_units=0.0,
+                qualified_course_ids=frozenset({202}),
+                hard_unavailable_slots=frozenset(),
+                slot_disutilities={(1, 0): 0},
+                full_name="Prof. Six Hour",
+                max_consecutive_hours=6,
+                course_hour_overrides={202: (2.0, 4.0)},
+            ),
+        )
+        meetings = (
+            MeetingRequirementDTO(
+                1, 1, 201, (10,), 6, "Onsite", "Flexible Space", 30,
+                units=3.0, course_code="IT 413", default_lecture_hours=1.0, default_lab_hours=2.0,
+            ),
+            MeetingRequirementDTO(
+                2, 2, 202, (10,), 6, "Onsite", "Computer Laboratory", 30,
+                units=3.0, course_code="IT 312", default_lecture_hours=2.0, default_lab_hours=3.0,
+            ),
+        )
+        inst = InstanceDTO(
+            term_id=1,
+            timezone="Asia/Manila",
+            input_hash="long-block-hash",
+            policy_hash="policy-hash",
+            slot_granularity_minutes=30,
+            teaching_days=(0, 1, 2, 3, 4),
+            slots_per_day=18,  # 08:00-17:00 = 9h
+            meetings=meetings,
+            faculty=faculty,
+            rooms=rooms,
+            soft_weights={"S02": 75, "S03": 60, "S04": 45, "S05": 30},
+            allowed_start_slots=(0, 2, 4, 6, 10, 12, 14),
+        )
+        outcome = JointCPSATModelBuilder().solve(inst, time_limit_seconds=10.0, seed=42)
+        self.assertIn(outcome.status, (SolverStatus.OPTIMAL, SolverStatus.FEASIBLE))
+        report = self.validator.validate_schedule(inst, outcome.placements)
+        self.assertTrue(report.is_valid, report.violations)
+
+        # Verify prof overrides actually drove 8h (16 slots) and 6h (12 slots) placements within 08:00-17:00
+        fac_map = {f.faculty_id: f for f in faculty}
+        m_map = {m.meeting_id: m for m in meetings}
+        for p in outcome.placements:
+            lh, labh, dur = resolve_meeting_hours_and_slots(m_map[p.meeting_id], fac_map[p.faculty_id], 30)
+            assert p.start_slot is not None
+            self.assertLessEqual(p.start_slot + dur, 18)
+            if p.meeting_id == 1:
+                self.assertEqual((lh, labh, dur), (1.0, 7.0, 16))  # 8h straight
+            else:
+                self.assertEqual((lh, labh, dur), (2.0, 4.0, 12))  # 6h straight
+
 
 if __name__ == "__main__":
     unittest.main()

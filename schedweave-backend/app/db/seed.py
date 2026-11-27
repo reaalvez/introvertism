@@ -24,7 +24,7 @@ from app.db.migrations import apply_migrations
 from app.services.db_helpers import end_time_from_start, time_from_slot
 from app.solver.alns import ALNSConfig, AdaptiveALNSImprover
 from app.solver.db_loader import load_term_instance
-from app.solver.dto import SolverStatus
+from app.solver.dto import SolverStatus, resolve_meeting_hours_and_slots
 from app.solver.model_builder import JointCPSATModelBuilder
 from app.solver.validator import IndependentScheduleValidator
 
@@ -267,7 +267,8 @@ def seed_database() -> dict[str, int]:
                 ("IT 312", "Networking 1", "CCIT", "BSIT", 3.0, 2.0, 3.0, "Computer Laboratory"),
                 ("IT 325", "Web Systems and Technologies", "CCIT", "BSIT", 3.0, 2.0, 3.0, "Computer Laboratory"),
                 ("IT 411", "Information Assurance and Security", "CCIT", "BSIT", 3.0, 3.0, 0.0, "Lecture Room"),
-                ("IT 412", "Capstone Project 1", "CCIT", "BSIT", 3.0, 0.0, 3.0, "Flexible Space"),
+                ("IT 412", "Capstone Project 1", "CCIT", "BSIT", 3.0, 1.0, 5.0, "Flexible Space"),
+                ("IT 413", "Systems Integration Practicum Lab", "CCIT", "BSIT", 3.0, 1.0, 7.0, "Flexible Space"),
                 ("CS 211", "Discrete Structures 2", "CCIT", "BSCS", 3.0, 3.0, 0.0, "Lecture Room"),
                 ("CS 214", "Data Structures and Algorithms", "CCIT", "BSCS", 3.0, 2.0, 3.0, "Computer Laboratory"),
                 ("CS 215", "Operating Systems", "CCIT", "BSCS", 3.0, 2.0, 3.0, "Computer Laboratory"),
@@ -358,12 +359,35 @@ def seed_database() -> dict[str, int]:
                     section_ids[name] = sid
             counts["sections"] = len(section_ids)
 
-            # 7. Faculty, Qualifications & Varied Realistic Encrypted Preferences
+            # 7. Faculty, Qualifications, Per-Subject LEC/LAB Overrides & Varied Preferences
+            # Realistic professor-specific LEC/LAB hour overrides (demonstrating changeable LEC/LAB per prof & 3-8h straight blocks)
+            prof_hour_overrides_by_emp: dict[str, dict[str, tuple[float, float]]] = {
+                "EMP-001": {"IT 311": (2.0, 3.0), "IT 412": (1.0, 6.0), "IT 413": (1.0, 7.0)},  # 5h, 7h straight, 8h straight
+                "EMP-002": {"CS 214": (2.0, 3.0), "IT 412": (2.0, 4.0), "IT 413": (2.0, 6.0)},  # 5h, 6h straight, 8h straight
+                "EMP-003": {"IT 311": (3.0, 1.0), "IT 325": (2.0, 2.0)},  # 4h straight blocks
+                "EMP-005": {"IT 311": (1.0, 4.0), "IT 211": (2.0, 3.0)},  # lab-heavy 5h straight
+                "EMP-009": {"IT 312": (2.0, 4.0), "CS 215": (2.0, 3.0)},  # 6h networking lab, 5h OS
+                "EMP-012": {"IT 101": (1.5, 2.5), "IT 102": (1.0, 3.0)},  # 4h part-time lab blocks
+            }
+            prof_max_consec_by_emp: dict[str, int] = {
+                "EMP-001": 9,
+                "EMP-002": 9,
+                "EMP-003": 6,
+                "EMP-004": 6,
+                "EMP-005": 6,
+                "EMP-006": 6,
+                "EMP-007": 9,
+                "EMP-008": 6,
+                "EMP-009": 6,
+                "EMP-010": 6,
+                "EMP-011": 6,
+                "EMP-012": 6,
+            }
             # Tuple: (emp_code, full_name, initials, dept, email, emp_status, max_units, deloading, avail_status, quals, hard_unavail, ranked_prefs, comment)
             faculty_spec = [
                 (
                     "EMP-001", "Dr. Maria Santos", "MS", "CCIT", "msantos@prmsu.edu.ph", "FullTime", 21.0, 3.0, "Available",
-                    ["IT 311", "CS 221", "IT 325", "IT 412", "IT 411"],
+                    ["IT 311", "CS 221", "IT 325", "IT 412", "IT 413", "IT 411"],
                     [{"day_index": 4, "start_time": "15:00"}, {"day_index": 4, "start_time": "16:00"}],
                     [
                         {"day_index": 0, "start_time": "08:00", "level": "Preferred", "rank": 1},
@@ -377,7 +401,7 @@ def seed_database() -> dict[str, int]:
                 ),
                 (
                     "EMP-002", "Prof. Angelo Reyes", "AR", "CCIT", None, "FullTime", 18.0, 0.0, "Available",
-                    ["CS 214", "IT 412", "CS 221", "CS 211", "CS 215"],
+                    ["CS 214", "IT 412", "IT 413", "CS 221", "CS 211", "CS 215"],
                     [{"day_index": 0, "start_time": "15:00"}],
                     [
                         {"day_index": 1, "start_time": "08:00", "level": "Preferred", "rank": 1},
@@ -529,13 +553,20 @@ def seed_database() -> dict[str, int]:
                 emp_idx = s.bidx("faculty", "employee_code", emp_code)
                 cur.execute("SELECT id FROM faculty WHERE employee_code_blind_idx = %s;", (emp_idx,))
                 existing = cur.fetchone()
+                raw_emp_overrides = prof_hour_overrides_by_emp.get(emp_code, {})
+                enc_overrides = {
+                    str(course_ids[c_code]): {"lecture_hours": lh, "lab_hours": labh}
+                    for c_code, (lh, labh) in raw_emp_overrides.items()
+                    if c_code in course_ids
+                }
                 fac_payload = {
                     "employee_code": emp_code,
                     "full_name": full_name,
                     "initials": initials,
                     "max_units": max_units,
                     "deloading_units": deloading_units,
-                    "max_consecutive_hours": 4,
+                    "max_consecutive_hours": prof_max_consec_by_emp.get(emp_code, 6),
+                    "course_hour_overrides": enc_overrides,
                 }
                 if existing:
                     fid = existing["id"]
@@ -734,46 +765,53 @@ def seed_database() -> dict[str, int]:
             counts["policy_rules"] = len(policy_rules_spec)
 
             # 10. Unscheduled Offerings & Meeting Requirements (pure inputs — no hardcoded times, rooms, or faculty)
-            # Tuple: (course_code, section_name, duration_minutes)
+            # Default durations derive directly from each course's LEC + LAB hours (3h–8h continuous blocks;
+            # per-professor LEC/LAB overrides dynamically adjust block duration during CP-SAT solving).
+            course_default_minutes = {
+                code: max(60, min(540, round((lec_h + lab_h) * 60)))
+                for code, _t, _d, _p, _u, lec_h, lab_h, _rt in courses_spec
+            }
             offerings_spec = [
                 # BSIT 1A
-                ("IT 101", "BSIT 1A", 90),
-                ("IT 102", "BSIT 1A", 90),
-                ("GE 104", "BSIT 1A", 90),
-                ("GE 105", "BSIT 1A", 90),
-                ("GE 108", "BSIT 1A", 90),
+                ("IT 101", "BSIT 1A"),
+                ("IT 102", "BSIT 1A"),
+                ("GE 104", "BSIT 1A"),
+                ("GE 105", "BSIT 1A"),
+                ("GE 108", "BSIT 1A"),
                 # BSIT 2A
-                ("IT 211", "BSIT 2A", 90),
-                ("IT 213", "BSIT 2A", 90),
-                ("CS 221", "BSIT 2A", 90),
-                ("GE 105", "BSIT 2A", 90),
-                ("GE 108", "BSIT 2A", 90),
+                ("IT 211", "BSIT 2A"),
+                ("IT 213", "BSIT 2A"),
+                ("CS 221", "BSIT 2A"),
+                ("GE 105", "BSIT 2A"),
+                ("GE 108", "BSIT 2A"),
                 # BSIT 3A
-                ("IT 311", "BSIT 3A", 90),
-                ("IT 312", "BSIT 3A", 90),
-                ("IT 325", "BSIT 3A", 90),
-                ("IT 411", "BSIT 3A", 90),
-                ("GE 104", "BSIT 3A", 90),
+                ("IT 311", "BSIT 3A"),
+                ("IT 312", "BSIT 3A"),
+                ("IT 325", "BSIT 3A"),
+                ("IT 411", "BSIT 3A"),
+                ("GE 104", "BSIT 3A"),
                 # BSIT 4A
-                ("IT 312", "BSIT 4A", 90),
-                ("IT 325", "BSIT 4A", 90),
-                ("IT 411", "BSIT 4A", 90),
-                ("IT 412", "BSIT 4A", 120),
+                ("IT 312", "BSIT 4A"),
+                ("IT 325", "BSIT 4A"),
+                ("IT 411", "BSIT 4A"),
+                ("IT 412", "BSIT 4A"),
+                ("IT 413", "BSIT 4A"),
                 # BSCS 2A
-                ("CS 211", "BSCS 2A", 90),
-                ("CS 214", "BSCS 2A", 90),
-                ("CS 215", "BSCS 2A", 90),
-                ("CS 221", "BSCS 2A", 90),
-                ("GE 104", "BSCS 2A", 90),
+                ("CS 211", "BSCS 2A"),
+                ("CS 214", "BSCS 2A"),
+                ("CS 215", "BSCS 2A"),
+                ("CS 221", "BSCS 2A"),
+                ("GE 104", "BSCS 2A"),
                 # BSA 2A
-                ("ACC 201", "BSA 2A", 90),
-                ("ACC 202", "BSA 2A", 90),
-                ("BA 201", "BSA 2A", 90),
-                ("GE 105", "BSA 2A", 90),
-                ("GE 108", "BSA 2A", 90),
+                ("ACC 201", "BSA 2A"),
+                ("ACC 202", "BSA 2A"),
+                ("BA 201", "BSA 2A"),
+                ("GE 105", "BSA 2A"),
+                ("GE 108", "BSA 2A"),
             ]
             offering_ids: dict[tuple[str, str], tuple[int, int]] = {}
-            for course_code, section_name, dur_minutes in offerings_spec:
+            for course_code, section_name in offerings_spec:
+                dur_minutes = course_default_minutes[course_code]
                 cid = course_ids[course_code]
                 sid = section_ids[section_name]
                 cur.execute(
@@ -1073,11 +1111,22 @@ def seed_database() -> dict[str, int]:
 
                 def _persist_solver_events(target_version_id: int) -> None:
                     cur.execute("DELETE FROM schedule_events WHERE version_id = %s;", (target_version_id,))
+                    meetings_by_id = {m.meeting_id: m for m in bundle.instance.meetings}
+                    faculty_by_id = {f.faculty_id: f for f in bundle.instance.faculty}
                     for p in outcome.placements:
                         meta = bundle.meeting_meta.get(p.meeting_id, {})
                         room_info = bundle.room_meta.get(p.room_id, {}) if p.room_id is not None else {}
                         fac_info = bundle.faculty_meta.get(p.faculty_id, {}) if p.faculty_id is not None else {}
-                        dur_slots = int(meta.get("duration_slots", 3))
+                        m_dto = meetings_by_id.get(p.meeting_id)
+                        f_dto = faculty_by_id.get(p.faculty_id) if p.faculty_id is not None else None
+                        if m_dto is not None:
+                            lec_h, lab_h, dur_slots = resolve_meeting_hours_and_slots(
+                                m_dto, f_dto, bundle.instance.slot_granularity_minutes
+                            )
+                        else:
+                            lec_h = float(meta.get("default_lecture_hours", 0.0))
+                            lab_h = float(meta.get("default_lab_hours", 0.0))
+                            dur_slots = int(meta.get("duration_slots", 3))
                         start_t = time_from_slot(p.start_slot) if p.start_slot is not None else None
                         end_t = end_time_from_start(start_t, dur_slots) if start_t else None
 
@@ -1093,6 +1142,8 @@ def seed_database() -> dict[str, int]:
                                 "room_code": room_info.get("code", "TBA"),
                                 "start_time": start_t,
                                 "end_time": end_t,
+                                "lecture_hours": lec_h,
+                                "lab_hours": lab_h,
                                 "color": meta.get("color", "blue"),
                             },
                         )

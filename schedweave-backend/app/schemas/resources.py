@@ -1,0 +1,94 @@
+from datetime import datetime
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+PreferenceLevel = Literal["Preferred", "Available", "Avoid", "Unavailable"]
+
+
+class FacultyCreate(BaseModel):
+    department_id: int
+    full_name: str
+    initials: str = Field(max_length=4)
+    employment_status: Literal["FullTime", "PartTime", "Visiting", "OnLeave"] = "FullTime"
+    max_units: float = Field(default=18.0, ge=0.0)
+    deloading_units: float = Field(default=0.0, ge=0.0)
+    specialization: str | None = None
+    max_consecutive_hours: int = Field(default=4, ge=1, le=12)
+
+
+class FacultyRead(FacultyCreate):
+    id: int
+    availability_status: Literal["Available", "Limited", "Unavailable"]
+    qualified_course_ids: list[int] = Field(default_factory=list)
+
+
+class SlotPreference(BaseModel):
+    day_index: int = Field(ge=0, le=6)
+    start_time: str
+    level: PreferenceLevel
+    rank: int | None = Field(default=None, ge=1)
+
+
+class FacultyPreferenceUpdate(BaseModel):
+    term_id: int
+    slots: list[SlotPreference] = Field(default_factory=list)
+    days_off: list[int] = Field(default_factory=list)
+    preferred_course_ids: list[int] = Field(default_factory=list)
+    comments: str | None = None
+    expires_at: datetime | None = None
+
+
+class FacultyChangeRequestCreate(BaseModel):
+    term_id: int
+    request_type: str
+    target_event_id: int | None = None
+    reason: str
+
+
+class RoomCreate(BaseModel):
+    code: str
+    room_type: str
+    capacity: int = Field(ge=1)
+    building: str
+    features: list[str] = Field(default_factory=list)
+    accessibility: list[str] = Field(default_factory=list)
+
+
+class RoomRead(RoomCreate):
+    id: int
+    is_active: bool
+
+
+class RoomClosureCreate(BaseModel):
+    term_id: int
+    room_id: int
+    reason_kind: Literal["Closure", "Maintenance", "InstitutionalEvent"] = "Closure"
+    day_index: int | None = Field(default=None, ge=0, le=6)
+    start_time: str | None = None
+    end_time: str | None = None
+    reason: str
+
+
+class PolicyRuleSchema(BaseModel):
+    rule_key: str
+    human_name: str
+    severity: Literal["Hard", "Soft"]
+    scope: str
+    detail: str
+    is_relaxable: bool = False
+    is_enabled: bool = True
+    weight: int | None = Field(default=None, ge=0, le=1000)
+
+
+class PolicyCreate(BaseModel):
+    term_id: int
+    version_tag: str
+    description: str | None = None
+    rules: list[PolicyRuleSchema] = Field(default_factory=list)
+
+
+class PolicyRead(PolicyCreate):
+    id: int
+    policy_hash: str
+    status: Literal["Draft", "Approved", "Archived"]

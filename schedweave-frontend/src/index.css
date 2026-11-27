@@ -45,7 +45,7 @@
 .change-request-body p{margin:0;font-size:11px;color:var(--muted);line-height:1.45}
 .change-request-body time{font-size:10px;color:#8791a0}
 .change-request-actions{display:flex;align-items:center;gap:8px;flex-shrink:0}
-.timetable{grid-template-rows:46px repeat(7,minmax(78px,auto))}
+.timetable{grid-template-rows:46px repeat(8,minmax(78px,auto))}
 .grid-cell{display:flex;flex-direction:column;gap:4px;padding:4px;min-height:78px}
 .event{margin:0;width:100%;cursor:pointer;transition:transform .12s ease,box-shadow .12s ease}
 .event:hover{transform:translateY(-1px);box-shadow:0 3px 10px rgba(16,36,72,.12)}

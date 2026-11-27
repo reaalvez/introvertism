@@ -59,7 +59,7 @@ export function EventEditModal({
             value={event.time}
             onChange={(time) => onChange({ ...event, time })}
           >
-            {TEACHING_TIME_SLOTS.slice(0, 7).map((time) => (
+            {TEACHING_TIME_SLOTS.map((time) => (
               <option key={time} value={time}>
                 {time}
               </option>

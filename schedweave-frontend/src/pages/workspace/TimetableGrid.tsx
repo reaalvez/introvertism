@@ -13,7 +13,13 @@ type TimetableGridProps = {
 
 function formatHoursTag(event: EditableScheduleEvent): string {
   const parts: string[] = [`${event.durationHours}h`];
-  if (event.lectureHours !== null && event.labHours !== null && event.lectureHours + event.labHours > 0) {
+  if (event.weeklyCount > 1) {
+    parts.push(`Session ${event.sessionIndex}/${event.weeklyCount}`);
+  } else if (
+    event.lectureHours !== null &&
+    event.labHours !== null &&
+    event.lectureHours + event.labHours > 0
+  ) {
     const breakdown: string[] = [];
     if (event.lectureHours > 0) breakdown.push(`${event.lectureHours}L`);
     if (event.labHours > 0) breakdown.push(`${event.labHours}Lab`);
@@ -28,7 +34,7 @@ export function TimetableGrid({
   isValidated,
   onSelectEvent,
 }: TimetableGridProps) {
-  const visibleTimes = TEACHING_TIME_SLOTS.slice(0, 7);
+  const visibleTimes = TEACHING_TIME_SLOTS;
 
   // Group concurrent events by (day, startTime) so parallel classes across
   // different sections/rooms stack cleanly inside the cell instead of covering each other.

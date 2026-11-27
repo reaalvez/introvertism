@@ -13,6 +13,7 @@ import {
   fetchSections,
   previewCsvImport,
   updateCourse,
+  updateOffering,
   type ApiCourse,
   type ApiDepartment,
   type ApiImportPreview,
@@ -52,6 +53,11 @@ export function CatalogPage() {
   const [editLabHours, setEditLabHours] = useState(3);
   const [editUnits, setEditUnits] = useState(3);
   const [editRoomType, setEditRoomType] = useState("Computer Laboratory");
+  const [editingOffering, setEditingOffering] = useState<ApiOffering | null>(null);
+  const [editOffModality, setEditOffModality] = useState<"Onsite" | "Online" | "Hybrid">("Onsite");
+  const [editOffKind, setEditOffKind] = useState<"Lecture" | "Laboratory" | "Combined">("Combined");
+  const [editOffWeeklyCount, setEditOffWeeklyCount] = useState(1);
+  const [editOffDuration, setEditOffDuration] = useState(90);
   const [formCode, setFormCode] = useState("");
   const [formTitle, setFormTitle] = useState("");
   const [formDeptId, setFormDeptId] = useState<string>("");
@@ -60,6 +66,7 @@ export function CatalogPage() {
   const [formSectionId, setFormSectionId] = useState<string>("");
   const [formModality, setFormModality] = useState<"Onsite" | "Online" | "Hybrid">("Onsite");
   const [formMeetingKind, setFormMeetingKind] = useState<"Lecture" | "Laboratory" | "Combined">("Combined");
+  const [formWeeklyCount, setFormWeeklyCount] = useState(1);
   const [formDuration, setFormDuration] = useState(90);
   const [formUnits, setFormUnits] = useState(3);
   const [formLecHours, setFormLecHours] = useState(2);
@@ -205,7 +212,7 @@ export function CatalogPage() {
           meetings: [
             {
               meeting_kind: formMeetingKind,
-              weekly_count: 1,
+              weekly_count: formWeeklyCount,
               duration_minutes: formDuration,
               modality: formModality,
             },
@@ -255,6 +262,56 @@ export function CatalogPage() {
       setSubmitting(false);
     }
   };
+
+  const handleOpenEditOffering = (off: ApiOffering) => {
+    const first = off.meetings[0];
+    setEditingOffering(off);
+    setEditOffModality(off.modality);
+    setEditOffKind(first?.meeting_kind ?? "Combined");
+    setEditOffWeeklyCount(first?.weekly_count ?? 1);
+    setEditOffDuration(first?.duration_minutes ?? 90);
+  };
+
+  const handleSaveEditOffering = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingOffering) return;
+    setSubmitting(true);
+    setStatusMessage(null);
+    try {
+      await updateOffering(editingOffering.id, {
+        modality: editOffModality,
+        meetings: [
+          {
+            meeting_kind: editOffKind,
+            weekly_count: editOffWeeklyCount,
+            duration_minutes: editOffDuration,
+            modality: editOffModality,
+            same_faculty_required: true,
+          },
+        ],
+      });
+      const perH = Math.round((editOffDuration / 60) * 10) / 10;
+      const totH = Math.round(((editOffWeeklyCount * editOffDuration) / 60) * 10) / 10;
+      setStatusMessage(
+        `Updated ${editingOffering.course_code} (${editingOffering.section_name}) to ${editOffWeeklyCount}× ${perH}h (${totH}h/week).`,
+      );
+      setEditingOffering(null);
+      await loadAll();
+    } catch (err) {
+      setStatusMessage(err instanceof Error ? err.message : "Offering update failed.");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const sessionPresets: readonly { label: string; weeklyCount: number; duration: number }[] = [
+    { label: "1h + 1h split", weeklyCount: 2, duration: 60 },
+    { label: "Full 2h block", weeklyCount: 1, duration: 120 },
+    { label: "1.5h + 1.5h split", weeklyCount: 2, duration: 90 },
+    { label: "Full 3h block", weeklyCount: 1, duration: 180 },
+    { label: "Full 5h block", weeklyCount: 1, duration: 300 },
+    { label: "Full 8h block", weeklyCount: 1, duration: 480 },
+  ];
 
   return (
     <>
@@ -333,7 +390,10 @@ export function CatalogPage() {
         ) : tab === "Sections" ? (
           <SectionsTable sections={filteredSections} />
         ) : (
-          <OfferingsTable offerings={filteredOfferings} />
+          <OfferingsTable
+            offerings={filteredOfferings}
+            onEditOffering={handleOpenEditOffering}
+          />
         )}
         <CatalogPagination shownCount={visibleCount} totalCount={tabCounts[tab]} />
       </Card>
@@ -398,16 +458,45 @@ export function CatalogPage() {
                     <option value="Laboratory">Laboratory</option>
                   </Select>
                   <label>
-                    <span>Duration (minutes, up to 540 = 9h straight)</span>
+                    <span>Sessions per week (split)</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={5}
+                      value={formWeeklyCount}
+                      onChange={(e) => setFormWeeklyCount(Math.max(1, Math.min(5, Number(e.target.value) || 1)))}
+                    />
+                  </label>
+                  <label>
+                    <span>Minutes per session (30–540)</span>
                     <input
                       type="number"
                       min={30}
                       max={540}
                       step={30}
                       value={formDuration}
-                      onChange={(e) => setFormDuration(Number(e.target.value) || 90)}
+                      onChange={(e) => setFormDuration(Math.max(30, Math.min(540, Number(e.target.value) || 90)))}
                     />
                   </label>
+                  <div style={{ gridColumn: "1 / -1", display: "flex", gap: "6px", flexWrap: "wrap" }}>
+                    {sessionPresets.map((preset) => (
+                      <Button
+                        key={preset.label}
+                        type="button"
+                        variant={
+                          formWeeklyCount === preset.weeklyCount && formDuration === preset.duration
+                            ? "primary"
+                            : "secondary"
+                        }
+                        onClick={() => {
+                          setFormWeeklyCount(preset.weeklyCount);
+                          setFormDuration(preset.duration);
+                        }}
+                      >
+                        {preset.label}
+                      </Button>
+                    ))}
+                  </div>
                 </>
               ) : (
                 <>
@@ -609,6 +698,113 @@ export function CatalogPage() {
               </Button>
               <Button disabled={submitting} type="submit">
                 {submitting ? "Saving…" : "Save hours"}
+              </Button>
+            </div>
+          </form>
+        </div>
+      )}
+      {editingOffering && (
+        <div className="modal-backdrop" onMouseDown={() => setEditingOffering(null)}>
+          <form
+            className="modal"
+            onMouseDown={(e) => e.stopPropagation()}
+            onSubmit={handleSaveEditOffering}
+          >
+            <div className="card-head">
+              <div>
+                <h2>
+                  Session format · {editingOffering.course_code} ({editingOffering.section_name})
+                </h2>
+                <p>Choose split sessions (e.g. 1h + 1h or 1.5h + 1.5h) or a single straight block</p>
+              </div>
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => setEditingOffering(null)}
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <div style={{ display: "flex", gap: "6px", flexWrap: "wrap", marginBottom: "14px" }}>
+              {sessionPresets.map((preset) => (
+                <Button
+                  key={preset.label}
+                  type="button"
+                  variant={
+                    editOffWeeklyCount === preset.weeklyCount && editOffDuration === preset.duration
+                      ? "primary"
+                      : "secondary"
+                  }
+                  onClick={() => {
+                    setEditOffWeeklyCount(preset.weeklyCount);
+                    setEditOffDuration(preset.duration);
+                  }}
+                >
+                  {preset.label}
+                </Button>
+              ))}
+            </div>
+            <div className="form-grid">
+              <Select
+                label="Modality"
+                value={editOffModality}
+                onChange={(v) => setEditOffModality(v as "Onsite" | "Online" | "Hybrid")}
+              >
+                <option value="Onsite">Onsite</option>
+                <option value="Hybrid">Hybrid</option>
+                <option value="Online">Online</option>
+              </Select>
+              <Select
+                label="Meeting kind"
+                value={editOffKind}
+                onChange={(v) => setEditOffKind(v as "Lecture" | "Laboratory" | "Combined")}
+              >
+                <option value="Combined">Combined</option>
+                <option value="Lecture">Lecture</option>
+                <option value="Laboratory">Laboratory</option>
+              </Select>
+              <label>
+                <span>Sessions per week (split)</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={5}
+                  value={editOffWeeklyCount}
+                  onChange={(e) =>
+                    setEditOffWeeklyCount(Math.max(1, Math.min(5, Number(e.target.value) || 1)))
+                  }
+                />
+              </label>
+              <label>
+                <span>Minutes per session (30–540)</span>
+                <input
+                  type="number"
+                  min={30}
+                  max={540}
+                  step={30}
+                  value={editOffDuration}
+                  onChange={(e) =>
+                    setEditOffDuration(Math.max(30, Math.min(540, Number(e.target.value) || 60)))
+                  }
+                />
+              </label>
+            </div>
+            <p style={{ fontSize: "11px", color: "var(--muted)", marginTop: "10px" }}>
+              Weekly schedule:{" "}
+              <strong>
+                {editOffWeeklyCount}× {Math.round((editOffDuration / 60) * 10) / 10}h ={" "}
+                {Math.round(((editOffWeeklyCount * editOffDuration) / 60) * 10) / 10} hours/week
+              </strong>{" "}
+              {editOffWeeklyCount > 1
+                ? `(split across ${editOffWeeklyCount} distinct days, same professor)`
+                : "(single continuous straight block)"}
+            </p>
+            <div className="modal-actions">
+              <Button variant="secondary" onClick={() => setEditingOffering(null)}>
+                Cancel
+              </Button>
+              <Button disabled={submitting} type="submit">
+                {submitting ? "Saving…" : "Save format"}
               </Button>
             </div>
           </form>

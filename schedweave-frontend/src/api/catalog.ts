@@ -158,6 +158,26 @@ export function createOffering(payload: {
   return apiRequest<ApiOffering>("/catalog/offerings", { method: "POST", body: payload });
 }
 
+export function updateOffering(
+  offeringId: number,
+  payload: {
+    modality?: "Onsite" | "Online" | "Hybrid";
+    is_mandatory?: boolean;
+    meetings?: {
+      meeting_kind: "Lecture" | "Laboratory" | "Combined";
+      weekly_count: number;
+      duration_minutes: number;
+      modality: "Onsite" | "Online" | "Hybrid";
+      same_faculty_required?: boolean;
+    }[];
+  },
+): Promise<ApiOffering> {
+  return apiRequest<ApiOffering>(`/catalog/offerings/${offeringId}`, {
+    method: "PATCH",
+    body: payload,
+  });
+}
+
 export function previewCsvImport(file: File): Promise<ApiImportPreview> {
   const form = new FormData();
   form.append("file", file);

@@ -288,6 +288,31 @@ class TestLiveSeededAPI(unittest.TestCase):
         ).json()
         self.assertEqual(cancelled_run["status"], "CANCELLED")
 
+    def test_rbac_enforcement_xlsx_export_and_request_queue(self) -> None:
+        # Faculty must be forbidden (403) from admin-only / coordinator-only write routes
+        forbidden_room = self.client.post(
+            "/api/v1/rooms",
+            headers=self.faculty_headers,
+            json={"code": "UNAUTH-1", "room_type": "Lecture Room", "capacity": 30, "building": "Test"},
+        )
+        self.assertEqual(forbidden_room.status_code, 403)
+        self.assertEqual(forbidden_room.json()["error"]["code"], "FORBIDDEN")
+
+        forbidden_queue = self.client.get("/api/v1/faculty/requests", headers=self.faculty_headers)
+        self.assertEqual(forbidden_queue.status_code, 403)
+
+        # Admin can view the faculty change request review queue
+        admin_queue = self.client.get("/api/v1/faculty/requests", headers=self.admin_headers)
+        self.assertEqual(admin_queue.status_code, 200, admin_queue.text)
+        self.assertGreaterEqual(len(admin_queue.json()), 1)
+
+        # True .xlsx export streams valid OpenXML zip bytes (PK header)
+        detail = self.client.get("/api/v1/schedules/active/detail", headers=self.admin_headers).json()
+        vid = detail["version"]["id"]
+        xlsx_res = self.client.get(f"/api/v1/exports/{vid}/download.xlsx", headers=self.admin_headers)
+        self.assertEqual(xlsx_res.status_code, 200)
+        self.assertTrue(xlsx_res.content.startswith(b"PK"))
+
 
 if __name__ == "__main__":
     unittest.main()

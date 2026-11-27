@@ -1,6 +1,9 @@
-from fastapi import APIRouter
+from typing import Any, Literal
 
-from app.api.deps import CipherDep, CurrentPrincipalDep, DbDep
+from fastapi import APIRouter
+from pydantic import BaseModel
+
+from app.api.deps import AdminOrCoordinatorDep, CipherDep, CurrentPrincipalDep, DbDep
 from app.core.exceptions import NotFoundError
 from app.schemas.common import MessageResponse
 from app.schemas.resources import FacultyCreate, FacultyPreferenceUpdate, FacultyRead
@@ -133,7 +136,7 @@ def list_faculty(
 @router.post("", response_model=FacultyRead, summary="Create faculty member (encrypted at rest)")
 def create_faculty(
     payload: FacultyCreate,
-    principal: CurrentPrincipalDep,
+    principal: AdminOrCoordinatorDep,
     conn: DbDep,
     cipher: CipherDep,
 ) -> FacultyRead:
@@ -202,7 +205,7 @@ def create_faculty(
 def update_qualifications(
     faculty_id: int,
     course_ids: list[int],
-    principal: CurrentPrincipalDep,
+    principal: AdminOrCoordinatorDep,
     conn: DbDep,
     cipher: CipherDep,
 ) -> MessageResponse:
@@ -241,7 +244,7 @@ def update_qualifications(
 def update_faculty_preferences(
     faculty_id: int,
     payload: FacultyPreferenceUpdate,
-    principal: CurrentPrincipalDep,
+    principal: AdminOrCoordinatorDep,
     conn: DbDep,
     cipher: CipherDep,
 ) -> MessageResponse:
@@ -320,3 +323,131 @@ def update_faculty_preferences(
             description=f"Saved encrypted availability preferences for {fac_data.get('full_name', faculty_id)}",
         )
     return MessageResponse(message="Faculty availability preferences saved.", scaffold=False)
+
+
+class ChangeRequestReviewPayload(BaseModel):
+    status: Literal["Approved", "Rejected"]
+    review_notes: str | None = None
+
+
+@router.get("/requests", summary="List all faculty change requests for admin/coordinator review")
+def list_all_change_requests(
+    _principal: AdminOrCoordinatorDep,
+    conn: DbDep,
+    cipher: CipherDep,
+) -> list[dict[str, Any]]:
+    with conn.cursor() as cur:
+        term_id = get_active_term_id(cur)
+        cur.execute("SELECT id, encrypted_payload FROM faculty;")
+        fac_map = {
+            int(r["id"]): decrypt_row(cipher, "faculty", int(r["id"]), r["encrypted_payload"])
+            for r in cur.fetchall()
+        }
+        cur.execute(
+            """
+            SELECT id, faculty_id, status, encrypted_payload, created_at
+            FROM faculty_change_requests
+            WHERE term_id = %s
+            ORDER BY CASE WHEN status = 'Pending' THEN 0 ELSE 1 END, created_at DESC, id DESC;
+            """,
+            (term_id,),
+        )
+        rows = cur.fetchall()
+
+    items: list[dict[str, Any]] = []
+    for row in rows:
+        rid = int(row["id"])
+        fid = int(row["faculty_id"])
+        data = decrypt_row(cipher, "faculty_change_requests", rid, row["encrypted_payload"])
+        fac = fac_map.get(fid, {})
+        items.append(
+            {
+                "id": rid,
+                "faculty_id": fid,
+                "faculty_name": str(fac.get("full_name", f"Faculty #{fid}")),
+                "faculty_initials": str(fac.get("initials", "FA")),
+                "status": str(row["status"]),
+                "request_type": str(data.get("request_type", "Schedule adjustment")),
+                "course_code": str(data.get("course_code", "")),
+                "reason": str(data.get("reason", "")),
+                "review_notes": str(data.get("review_notes", "")),
+                "created_at": row["created_at"].isoformat(),
+            }
+        )
+    return items
+
+
+@router.post("/requests/{request_id}/review", response_model=MessageResponse, summary="Approve or reject a faculty change request")
+def review_change_request(
+    request_id: int,
+    payload: ChangeRequestReviewPayload,
+    principal: AdminOrCoordinatorDep,
+    conn: DbDep,
+    cipher: CipherDep,
+) -> MessageResponse:
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT fcr.id, fcr.term_id, fcr.faculty_id, fcr.encrypted_payload, f.user_id
+            FROM faculty_change_requests fcr
+            JOIN faculty f ON f.id = fcr.faculty_id
+            WHERE fcr.id = %s;
+            """,
+            (request_id,),
+        )
+        row = cur.fetchone()
+        if row is None:
+            raise NotFoundError(f"Faculty change request {request_id} not found.")
+
+        data = decrypt_row(cipher, "faculty_change_requests", request_id, row["encrypted_payload"])
+        data["review_notes"] = payload.review_notes or f"{payload.status} by {principal.display_name}"
+        key_id, blob = encrypt_row(cipher, "faculty_change_requests", request_id, data)
+        cur.execute(
+            """
+            UPDATE faculty_change_requests
+            SET status = %s,
+                reviewed_by = %s,
+                encryption_key_id = %s,
+                encrypted_payload = %s,
+                updated_at = NOW()
+            WHERE id = %s;
+            """,
+            (payload.status, principal.user_id, key_id, blob, request_id),
+        )
+
+        # Notify the faculty user if linked to a login account
+        if row.get("user_id") is not None:
+            nid = next_id(cur, "notifications")
+            n_key, n_blob = encrypt_row(
+                cipher,
+                "notifications",
+                nid,
+                {
+                    "subject": f"Change request {payload.status.lower()}",
+                    "body": f"Your {data.get('request_type', 'schedule')} request was {payload.status.lower()} by {principal.display_name}.",
+                },
+            )
+            cur.execute(
+                """
+                INSERT INTO notifications (
+                    id, dedupe_key, recipient_user_id, channel, status,
+                    sent_at, encryption_key_id, encrypted_payload
+                )
+                VALUES (%s, %s, %s, 'in_app', 'Sent', NOW(), %s, %s)
+                ON CONFLICT (dedupe_key) DO NOTHING;
+                """,
+                (nid, f"req-review-{request_id}-{payload.status.lower()}", int(row["user_id"]), n_key, n_blob),
+            )
+
+        record_audit_event(
+            cur,
+            cipher,
+            principal,
+            term_id=int(row["term_id"]),
+            action=f"{payload.status.upper()}_CHANGE_REQUEST",
+            resource_type="faculty_change_request",
+            resource_id=request_id,
+            category="Faculty",
+            description=f"{payload.status} faculty change request #{request_id} ({data.get('request_type', '')})",
+        )
+    return MessageResponse(message=f"Change request #{request_id} marked as {payload.status}.", scaffold=False)

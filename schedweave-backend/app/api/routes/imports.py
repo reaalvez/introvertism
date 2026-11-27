@@ -3,8 +3,9 @@ import hashlib
 import io
 
 from fastapi import APIRouter, File, UploadFile
+import openpyxl
 
-from app.api.deps import CipherDep, CurrentPrincipalDep, DbDep
+from app.api.deps import AdminOrCoordinatorDep, CipherDep, DbDep
 from app.core.exceptions import NotFoundError
 from app.schemas.common import MessageResponse
 from app.schemas.operations import ImportCommitRequest, ImportPreviewResponse
@@ -19,9 +20,39 @@ from app.services.db_helpers import (
 router = APIRouter(prefix="/imports", tags=["Workbook Imports"])
 
 
-@router.post("/preview", response_model=ImportPreviewResponse, summary="Dry-run Excel/CSV mapping and validation (PRD §13)")
+def _iter_rows_from_upload(filename: str, raw_bytes: bytes) -> list[dict[str, str]]:
+    if filename.lower().endswith(".xlsx"):
+        wb = openpyxl.load_workbook(io.BytesIO(raw_bytes), read_only=True, data_only=True)
+        ws = wb.active
+        if ws is None:
+            return []
+        raw_rows = list(ws.iter_rows(values_only=True))
+        if not raw_rows:
+            return []
+        headers = [str(h).strip() if h is not None else "" for h in raw_rows[0]]
+        parsed: list[dict[str, str]] = []
+        for values in raw_rows[1:]:
+            if all(v is None or str(v).strip() == "" for v in values):
+                continue
+            row_dict = {
+                headers[idx]: (str(val).strip() if val is not None else "")
+                for idx, val in enumerate(values)
+                if idx < len(headers) and headers[idx]
+            }
+            parsed.append(row_dict)
+        wb.close()
+        return parsed
+
+    text = raw_bytes.decode("utf-8-sig", errors="replace")
+    return [
+        {str(k).strip(): (str(v).strip() if v is not None else "") for k, v in row.items() if k}
+        for row in csv.DictReader(io.StringIO(text))
+    ]
+
+
+@router.post("/preview", response_model=ImportPreviewResponse, summary="Dry-run Excel (.xlsx) or CSV mapping and validation (PRD §13)")
 async def preview_import(
-    principal: CurrentPrincipalDep,
+    principal: AdminOrCoordinatorDep,
     conn: DbDep,
     cipher: CipherDep,
     file: UploadFile = File(...),
@@ -30,13 +61,12 @@ async def preview_import(
     file_sha256 = hashlib.sha256(raw_bytes).hexdigest()
     filename = file.filename or "upload.csv"
 
-    text = raw_bytes.decode("utf-8-sig", errors="replace")
-    reader = csv.DictReader(io.StringIO(text))
+    rows = _iter_rows_from_upload(filename, raw_bytes)
     valid_records: list[dict[str, object]] = []
     row_errors: list[dict[str, object]] = []
 
     total_rows = 0
-    for idx, row in enumerate(reader, start=2):
+    for idx, row in enumerate(rows, start=2):
         total_rows += 1
         code = (row.get("code") or row.get("Code") or row.get("course_code") or "").strip()
         title = (row.get("title") or row.get("Title") or row.get("name") or "").strip()
@@ -100,7 +130,7 @@ async def preview_import(
 @router.post("/commit", response_model=MessageResponse, summary="Atomically commit validated import batch (PRD §13)")
 def commit_import(
     payload: ImportCommitRequest,
-    principal: CurrentPrincipalDep,
+    principal: AdminOrCoordinatorDep,
     conn: DbDep,
     cipher: CipherDep,
 ) -> MessageResponse:
@@ -153,7 +183,7 @@ def commit_import(
             resource_type="import_batch",
             resource_id=payload.batch_id,
             category="Catalog",
-            description=f"Committed CSV import '{data.get('filename', 'upload.csv')}' ({inserted} new courses)",
+            description=f"Committed workbook import '{data.get('filename', 'upload.csv')}' ({inserted} new courses)",
         )
 
     return MessageResponse(

@@ -2,7 +2,7 @@ from typing import Any
 
 from fastapi import APIRouter
 
-from app.api.deps import CipherDep, CurrentPrincipalDep, DbDep
+from app.api.deps import AdminOrCoordinatorDep, CipherDep, CurrentPrincipalDep, DbDep
 from app.core.exceptions import NotFoundError
 from app.schemas.common import MessageResponse
 from app.schemas.scheduling import DisruptionCreate, RepairDiffItemRead, RepairRunCreate
@@ -145,7 +145,7 @@ def list_disruptions(
 @router.post("/disruptions", summary="Report room closure, faculty absence, or section change (PRD §13)")
 def create_disruption(
     payload: DisruptionCreate,
-    principal: CurrentPrincipalDep,
+    principal: AdminOrCoordinatorDep,
     conn: DbDep,
     cipher: CipherDep,
 ) -> dict[str, Any]:
@@ -209,7 +209,7 @@ def create_disruption(
 @router.post("/repairs", summary="Launch minimal-change repair run against baseline schedule (PRD §13)")
 def create_repair_run(
     payload: RepairRunCreate,
-    principal: CurrentPrincipalDep,
+    principal: AdminOrCoordinatorDep,
     conn: DbDep,
     cipher: CipherDep,
 ) -> dict[str, Any]:
@@ -552,7 +552,7 @@ def get_repair_diff(
 @router.post("/repairs/{run_id}/approve", response_model=MessageResponse, summary="Approve repair candidate version and resolve disruption")
 def approve_repair(
     run_id: int,
-    principal: CurrentPrincipalDep,
+    principal: AdminOrCoordinatorDep,
     conn: DbDep,
     cipher: CipherDep,
 ) -> MessageResponse:

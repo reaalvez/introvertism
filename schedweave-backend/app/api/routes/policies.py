@@ -1,6 +1,6 @@
 from fastapi import APIRouter
 
-from app.api.deps import CipherDep, CurrentPrincipalDep, DbDep
+from app.api.deps import AdminOnlyDep, AdminOrCoordinatorDep, CipherDep, CurrentPrincipalDep, DbDep
 from app.core.exceptions import ConflictError, NotFoundError
 from app.schemas.common import MessageResponse
 from app.schemas.resources import PolicyCreate, PolicyRead, PolicyRuleSchema
@@ -84,7 +84,7 @@ def list_policies(
 @router.post("", response_model=PolicyRead, summary="Create versioned constraint policy snapshot")
 def create_policy(
     payload: PolicyCreate,
-    principal: CurrentPrincipalDep,
+    principal: AdminOrCoordinatorDep,
     conn: DbDep,
     cipher: CipherDep,
 ) -> PolicyRead:
@@ -173,7 +173,7 @@ def create_policy(
 @router.post("/{policy_id}/approve", response_model=MessageResponse, summary="Approve and lock immutable policy snapshot")
 def approve_policy(
     policy_id: int,
-    principal: CurrentPrincipalDep,
+    principal: AdminOnlyDep,
     conn: DbDep,
     cipher: CipherDep,
 ) -> MessageResponse:

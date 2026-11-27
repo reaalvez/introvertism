@@ -3,7 +3,7 @@ from typing import Any
 
 from fastapi import APIRouter
 
-from app.api.deps import CipherDep, CurrentPrincipalDep, DbDep
+from app.api.deps import CipherDep, CurrentPrincipalDep, DbDep, ResearcherOrAdminDep
 from app.core.exceptions import NotFoundError
 from app.schemas.common import MessageResponse
 from app.schemas.scheduling import ExperimentCreate
@@ -143,7 +143,7 @@ def list_experiments(
 @router.post("", summary="Enqueue paired-seed benchmark experiment for durable worker execution (PRD §13)")
 def create_experiment(
     payload: ExperimentCreate,
-    principal: CurrentPrincipalDep,
+    principal: ResearcherOrAdminDep,
     conn: DbDep,
     cipher: CipherDep,
 ) -> dict[str, Any]:
@@ -217,7 +217,7 @@ def create_experiment(
 @router.post("/{experiment_id}/cancel", response_model=MessageResponse, summary="Cancel queued or running benchmark experiment")
 def cancel_experiment(
     experiment_id: int,
-    principal: CurrentPrincipalDep,
+    principal: ResearcherOrAdminDep,
     conn: DbDep,
     cipher: CipherDep,
 ) -> MessageResponse:

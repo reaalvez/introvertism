@@ -3,7 +3,7 @@ from typing import Any
 
 from fastapi import APIRouter
 
-from app.api.deps import CipherDep, CurrentPrincipalDep, DbDep
+from app.api.deps import AdminOrCoordinatorDep, CipherDep, CurrentPrincipalDep, DbDep
 from app.core.exceptions import ConflictError, NotFoundError
 from app.schemas.academic import AcademicDayConfig, TermCreate, TermRead, TermUpdate
 from app.services.db_helpers import (
@@ -101,7 +101,7 @@ def list_terms(_principal: CurrentPrincipalDep, conn: DbDep, cipher: CipherDep) 
 @router.post("", response_model=TermRead, summary="Create academic term and slot grid")
 def create_term(
     payload: TermCreate,
-    principal: CurrentPrincipalDep,
+    principal: AdminOrCoordinatorDep,
     conn: DbDep,
     cipher: CipherDep,
 ) -> TermRead:
@@ -189,7 +189,7 @@ def create_term(
 def update_term(
     term_id: int,
     payload: TermUpdate,
-    principal: CurrentPrincipalDep,
+    principal: AdminOrCoordinatorDep,
     conn: DbDep,
     cipher: CipherDep,
 ) -> TermRead:
@@ -344,7 +344,7 @@ def list_term_instances(
 @router.post("/{term_id}/instances", summary="Freeze canonical encrypted InstanceDTO snapshot")
 def freeze_term_instance(
     term_id: int,
-    principal: CurrentPrincipalDep,
+    principal: AdminOrCoordinatorDep,
     conn: DbDep,
     cipher: CipherDep,
 ) -> dict[str, Any]:

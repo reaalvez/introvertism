@@ -1,6 +1,6 @@
 from fastapi import APIRouter
 
-from app.api.deps import CipherDep, CurrentPrincipalDep, DbDep
+from app.api.deps import AdminOrCoordinatorDep, CipherDep, CurrentPrincipalDep, DbDep
 from app.core.exceptions import ConflictError
 from app.schemas.academic import (
     CourseCreate,
@@ -98,7 +98,7 @@ def list_programs(
 @router.post("/programs", response_model=ProgramRead, summary="Create academic program")
 def create_program(
     payload: ProgramCreate,
-    principal: CurrentPrincipalDep,
+    principal: AdminOrCoordinatorDep,
     conn: DbDep,
     cipher: CipherDep,
 ) -> ProgramRead:
@@ -203,7 +203,7 @@ def list_courses(
 @router.post("/courses", response_model=CourseRead, summary="Create course")
 def create_course(
     payload: CourseCreate,
-    principal: CurrentPrincipalDep,
+    principal: AdminOrCoordinatorDep,
     conn: DbDep,
     cipher: CipherDep,
 ) -> CourseRead:
@@ -311,7 +311,7 @@ def list_sections(
 @router.post("/sections", response_model=SectionRead, summary="Create section / cohort")
 def create_section(
     payload: SectionCreate,
-    principal: CurrentPrincipalDep,
+    principal: AdminOrCoordinatorDep,
     conn: DbDep,
     cipher: CipherDep,
 ) -> SectionRead:
@@ -435,7 +435,7 @@ def list_offerings(
 @router.post("/offerings", response_model=OfferingRead, summary="Create course offering with meeting requirements")
 def create_offering(
     payload: OfferingCreate,
-    principal: CurrentPrincipalDep,
+    principal: AdminOrCoordinatorDep,
     conn: DbDep,
     cipher: CipherDep,
 ) -> OfferingRead:

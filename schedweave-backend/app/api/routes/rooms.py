@@ -1,6 +1,6 @@
 from fastapi import APIRouter
 
-from app.api.deps import CipherDep, CurrentPrincipalDep, DbDep
+from app.api.deps import AdminOrCoordinatorDep, CipherDep, CurrentPrincipalDep, DbDep
 from app.core.exceptions import ConflictError, NotFoundError
 from app.schemas.common import MessageResponse
 from app.schemas.resources import RoomClosureCreate, RoomCreate, RoomRead
@@ -89,7 +89,7 @@ def list_rooms(
 @router.post("", response_model=RoomRead, summary="Create campus room")
 def create_room(
     payload: RoomCreate,
-    principal: CurrentPrincipalDep,
+    principal: AdminOrCoordinatorDep,
     conn: DbDep,
     cipher: CipherDep,
 ) -> RoomRead:
@@ -138,7 +138,7 @@ def create_room(
 def add_room_unavailability(
     room_id: int,
     payload: RoomClosureCreate,
-    principal: CurrentPrincipalDep,
+    principal: AdminOrCoordinatorDep,
     conn: DbDep,
     cipher: CipherDep,
 ) -> MessageResponse:

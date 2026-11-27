@@ -2,7 +2,7 @@ from typing import Any
 
 from fastapi import APIRouter
 
-from app.api.deps import CipherDep, CurrentPrincipalDep, DbDep
+from app.api.deps import AdminOrCoordinatorDep, CipherDep, CurrentPrincipalDep, DbDep
 from app.schemas.scheduling import CandidateRelaxationRead, ConflictRuleGroupRead
 from app.services.db_helpers import (
     decrypt_row,
@@ -167,7 +167,7 @@ def get_active_diagnostic_summary(
 @router.post("/precheck/{term_id}", response_model=list[ConflictRuleGroupRead], summary="Run pre-solve capacity and qualification sanity checks")
 def run_precheck(
     term_id: int,
-    _principal: CurrentPrincipalDep,
+    _principal: AdminOrCoordinatorDep,
     conn: DbDep,
     cipher: CipherDep,
 ) -> list[ConflictRuleGroupRead]:
@@ -203,7 +203,7 @@ def get_candidate_relaxations(
 @router.post("/{term_id}/diagnose", summary="Run and persist assumption-core infeasibility diagnosis")
 def launch_diagnosis(
     term_id: int,
-    principal: CurrentPrincipalDep,
+    principal: AdminOrCoordinatorDep,
     conn: DbDep,
     cipher: CipherDep,
 ) -> dict[str, Any]:

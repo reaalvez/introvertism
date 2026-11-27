@@ -3,7 +3,7 @@ from typing import Any
 
 from fastapi import APIRouter
 
-from app.api.deps import CipherDep, CurrentPrincipalDep, DbDep
+from app.api.deps import AdminOnlyDep, AdminOrCoordinatorDep, CipherDep, CurrentPrincipalDep, DbDep
 from app.core.exceptions import ConflictError, NotFoundError
 from app.schemas.common import MessageResponse
 from app.schemas.scheduling import ScheduleEventRead, ScheduleOverrideRequest, WorkflowActionRequest
@@ -214,7 +214,7 @@ def get_schedule_version(
 def apply_schedule_override(
     version_id: int,
     payload: ScheduleOverrideRequest,
-    principal: CurrentPrincipalDep,
+    principal: AdminOrCoordinatorDep,
     conn: DbDep,
     cipher: CipherDep,
 ) -> dict[str, Any]:
@@ -425,7 +425,7 @@ def _transition_schedule(
 def submit_schedule_review(
     version_id: int,
     payload: WorkflowActionRequest,
-    principal: CurrentPrincipalDep,
+    principal: AdminOrCoordinatorDep,
     conn: DbDep,
     cipher: CipherDep,
 ) -> MessageResponse:
@@ -446,7 +446,7 @@ def submit_schedule_review(
 def approve_schedule(
     version_id: int,
     payload: WorkflowActionRequest,
-    principal: CurrentPrincipalDep,
+    principal: AdminOrCoordinatorDep,
     conn: DbDep,
     cipher: CipherDep,
 ) -> MessageResponse:
@@ -467,7 +467,7 @@ def approve_schedule(
 def publish_schedule(
     version_id: int,
     payload: WorkflowActionRequest,
-    principal: CurrentPrincipalDep,
+    principal: AdminOnlyDep,
     conn: DbDep,
     cipher: CipherDep,
 ) -> MessageResponse:

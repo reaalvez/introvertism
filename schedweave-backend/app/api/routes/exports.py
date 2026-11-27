@@ -1,7 +1,10 @@
 import hashlib
+import io
 
 from fastapi import APIRouter
 from fastapi.responses import Response
+import openpyxl
+from openpyxl.styles import Font, PatternFill
 
 from app.api.deps import CipherDep, CurrentPrincipalDep, DbDep
 from app.core.exceptions import NotFoundError
@@ -11,8 +14,20 @@ from app.services.orchestration import ImportExportService
 
 router = APIRouter(prefix="/exports", tags=["Exports"])
 
+SCHEDULE_HEADERS = [
+    "Course Code",
+    "Title",
+    "Section",
+    "Faculty",
+    "Room",
+    "Day",
+    "Start Time",
+    "End Time",
+    "Pinned",
+]
 
-def _build_schedule_csv(version_id: int, conn: DbDep, cipher: CipherDep) -> bytes:
+
+def _fetch_schedule_export_rows(version_id: int, conn: DbDep, cipher: CipherDep) -> list[list[object]]:
     with conn.cursor() as cur:
         cur.execute("SELECT id FROM schedule_versions WHERE id = %s;", (version_id,))
         if cur.fetchone() is None:
@@ -28,11 +43,11 @@ def _build_schedule_csv(version_id: int, conn: DbDep, cipher: CipherDep) -> byte
         )
         rows = cur.fetchall()
 
-    csv_rows: list[list[object]] = []
+    export_rows: list[list[object]] = []
     for row in rows:
         data = decrypt_row(cipher, "schedule_events", int(row["id"]), row["encrypted_payload"])
         day_name = DAY_NAMES[int(row["day_index"]) % 7] if row.get("day_index") is not None else "TBA"
-        csv_rows.append(
+        export_rows.append(
             [
                 data.get("course_code", ""),
                 data.get("title", ""),
@@ -45,21 +60,49 @@ def _build_schedule_csv(version_id: int, conn: DbDep, cipher: CipherDep) -> byte
                 "Yes" if row["is_pinned"] else "No",
             ]
         )
-
-    return ImportExportService.build_csv_bytes(
-        ["Course Code", "Title", "Section", "Faculty", "Room", "Day", "Start Time", "End Time", "Pinned"],
-        csv_rows,
-    )
+    return export_rows
 
 
-@router.get("/{version_id}.xlsx", response_model=ExportArtifactRead, summary="Generate deterministic official schedule export artifact (PRD §13)")
+def _build_schedule_csv(version_id: int, conn: DbDep, cipher: CipherDep) -> bytes:
+    rows = _fetch_schedule_export_rows(version_id, conn, cipher)
+    return ImportExportService.build_csv_bytes(SCHEDULE_HEADERS, rows)
+
+
+def _build_schedule_xlsx(version_id: int, conn: DbDep, cipher: CipherDep) -> bytes:
+    rows = _fetch_schedule_export_rows(version_id, conn, cipher)
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    assert ws is not None
+    ws.title = f"Schedule v{version_id}"
+
+    header_fill = PatternFill(start_color="1E3A8A", end_color="1E3A8A", fill_type="solid")
+    header_font = Font(bold=True, color="FFFFFF")
+
+    ws.append([ImportExportService.sanitize_spreadsheet_cell(h) for h in SCHEDULE_HEADERS])
+    for cell in ws[1]:
+        cell.fill = header_fill
+        cell.font = header_font
+
+    for r in rows:
+        ws.append([ImportExportService.sanitize_spreadsheet_cell(str(v)) for v in r])
+
+    for col in ws.columns:
+        max_len = max(len(str(c.value or "")) for c in col)
+        ws.column_dimensions[col[0].column_letter].width = min(40, max(12, max_len + 3))
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+@router.get("/{version_id}.xlsx", response_model=ExportArtifactRead, summary="Generate deterministic official Excel workbook export artifact (PRD §13)")
 def export_schedule_xlsx(
     version_id: int,
     principal: CurrentPrincipalDep,
     conn: DbDep,
     cipher: CipherDep,
 ) -> ExportArtifactRead:
-    content = _build_schedule_csv(version_id, conn, cipher)
+    content = _build_schedule_xlsx(version_id, conn, cipher)
     digest = hashlib.sha256(content).hexdigest()
     with conn.cursor() as cur:
         ea_id = next_id(cur, "export_artifacts")
@@ -67,7 +110,7 @@ def export_schedule_xlsx(
             cipher,
             "export_artifacts",
             ea_id,
-            {"filename": f"schedweave-schedule-v{version_id}.csv", "size_bytes": len(content)},
+            {"filename": f"schedweave-schedule-v{version_id}.xlsx", "size_bytes": len(content)},
         )
         cur.execute(
             """
@@ -75,15 +118,30 @@ def export_schedule_xlsx(
                 id, schedule_version_id, export_format, content_sha256,
                 requested_by, expires_at, encryption_key_id, encrypted_payload
             )
-            VALUES (%s, %s, 'csv', %s, %s, NOW() + INTERVAL '24 hours', %s, %s);
+            VALUES (%s, %s, 'xlsx', %s, %s, NOW() + INTERVAL '24 hours', %s, %s);
             """,
             (ea_id, version_id, digest, principal.user_id, key_id, blob),
         )
     return ExportArtifactRead(
         schedule_version_id=version_id,
-        export_format="csv",
+        export_format="xlsx",
         content_sha256=digest,
-        download_url=f"/api/v1/exports/{version_id}/download.csv",
+        download_url=f"/api/v1/exports/{version_id}/download.xlsx",
+    )
+
+
+@router.get("/{version_id}/download.xlsx", summary="Download official Excel (.xlsx) workbook for a schedule version")
+def download_schedule_xlsx(
+    version_id: int,
+    _principal: CurrentPrincipalDep,
+    conn: DbDep,
+    cipher: CipherDep,
+) -> Response:
+    content = _build_schedule_xlsx(version_id, conn, cipher)
+    return Response(
+        content=content,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="schedweave-v{version_id}.xlsx"'},
     )
 
 

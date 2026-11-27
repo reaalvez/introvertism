@@ -2,7 +2,7 @@ from typing import Any
 
 from fastapi import APIRouter
 
-from app.api.deps import CipherDep, CurrentPrincipalDep, DbDep
+from app.api.deps import AdminOrCoordinatorDep, CipherDep, CurrentPrincipalDep, DbDep
 from app.core.exceptions import NotFoundError
 from app.schemas.common import MessageResponse
 from app.schemas.scheduling import ObjectiveBreakdown, SolverRunCreate, SolverRunRead
@@ -84,7 +84,7 @@ def list_solver_runs(
 @router.post("", response_model=SolverRunRead, summary="Enqueue durable solver run for async worker execution (PRD §11, §13)")
 def create_solver_run(
     payload: SolverRunCreate,
-    principal: CurrentPrincipalDep,
+    principal: AdminOrCoordinatorDep,
     conn: DbDep,
     cipher: CipherDep,
 ) -> SolverRunRead:
@@ -226,7 +226,7 @@ def get_solver_run(
 @router.post("/{run_id}/cancel", response_model=MessageResponse, summary="Cancel active solver run safely (PRD §13)")
 def cancel_solver_run(
     run_id: int,
-    principal: CurrentPrincipalDep,
+    principal: AdminOrCoordinatorDep,
     conn: DbDep,
     cipher: CipherDep,
 ) -> MessageResponse:

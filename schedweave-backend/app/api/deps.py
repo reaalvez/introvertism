@@ -97,3 +97,17 @@ def require_roles(*allowed_roles: Role) -> Callable[..., AuthenticatedPrincipal]
         return principal
 
     return _checker
+
+
+AdminOrCoordinatorDep = Annotated[
+    AuthenticatedPrincipal,
+    Depends(require_roles(Role.ADMINISTRATOR, Role.COORDINATOR, Role.REGISTRAR)),
+]
+AdminOnlyDep = Annotated[
+    AuthenticatedPrincipal,
+    Depends(require_roles(Role.ADMINISTRATOR, Role.REGISTRAR)),
+]
+ResearcherOrAdminDep = Annotated[
+    AuthenticatedPrincipal,
+    Depends(require_roles(Role.RESEARCHER, Role.ADMINISTRATOR, Role.COORDINATOR)),
+]

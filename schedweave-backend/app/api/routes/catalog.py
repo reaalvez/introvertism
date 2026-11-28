@@ -1,3 +1,5 @@
+from typing import Any
+
 from fastapi import APIRouter
 
 from app.api.deps import AdminOrCoordinatorDep, CipherDep, CurrentPrincipalDep, DbDep
@@ -17,6 +19,7 @@ from app.schemas.academic import (
     SectionRead,
 )
 from app.services.db_helpers import (
+    REQUEST_TERM_ID,
     decrypt_row,
     encrypt_row,
     get_active_term_id,
@@ -54,36 +57,62 @@ def list_programs(
     conn: DbDep,
     cipher: CipherDep,
 ) -> list[ProgramRead]:
+    requested_term_id = REQUEST_TERM_ID.get()
     with conn.cursor() as cur:
-        term_id = get_active_term_id(cur)
-        cur.execute("SELECT id, encrypted_payload FROM departments;")
-        depts = {
-            int(r["id"]): decrypt_row(cipher, "departments", int(r["id"]), r["encrypted_payload"])
-            for r in cur.fetchall()
-        }
         cur.execute(
             """
-            SELECT p.id, p.department_id, p.readiness_status, p.encrypted_payload,
-                   (SELECT COUNT(*) FROM sections s WHERE s.program_id = p.id AND s.term_id = %s) AS sections_cnt,
-                   (SELECT COUNT(*) FROM offerings o
-                    JOIN sections s2 ON s2.id = o.section_id
-                    WHERE s2.program_id = p.id AND o.term_id = %s) AS offerings_cnt
+            WITH active_term AS (
+                SELECT id
+                FROM terms
+                ORDER BY COALESCE(id = %s, FALSE) DESC, is_active DESC, id ASC
+                LIMIT 1
+            ),
+            sec_counts AS (
+                SELECT s.program_id, COUNT(*) AS cnt
+                FROM sections s
+                JOIN active_term t ON t.id = s.term_id
+                GROUP BY s.program_id
+            ),
+            off_counts AS (
+                SELECT s.program_id, COUNT(*) AS cnt
+                FROM offerings o
+                JOIN sections s ON s.id = o.section_id
+                JOIN active_term t ON t.id = o.term_id
+                GROUP BY s.program_id
+            )
+            SELECT
+                p.id, p.department_id, p.readiness_status, p.encrypted_payload,
+                d.encrypted_payload AS dept_payload,
+                COALESCE(sc.cnt, 0) AS sections_cnt,
+                COALESCE(oc.cnt, 0) AS offerings_cnt
             FROM programs p
+            LEFT JOIN departments d ON d.id = p.department_id
+            LEFT JOIN sec_counts sc ON sc.program_id = p.id
+            LEFT JOIN off_counts oc ON oc.program_id = p.id
             ORDER BY p.id ASC;
             """,
-            (term_id, term_id),
+            (requested_term_id,),
         )
         rows = cur.fetchall()
 
+    dept_cache: dict[int, dict[str, Any]] = {}
     results: list[ProgramRead] = []
     for row in rows:
         pid = int(row["id"])
         data = decrypt_row(cipher, "programs", pid, row["encrypted_payload"])
-        dept = depts.get(int(row["department_id"]), {})
+        did = int(row["department_id"])
+        dept = dept_cache.get(did)
+        if dept is None:
+            dept = (
+                decrypt_row(cipher, "departments", did, row["dept_payload"])
+                if row.get("dept_payload") is not None
+                else {}
+            )
+            dept_cache[did] = dept
         results.append(
             ProgramRead(
                 id=pid,
-                department_id=int(row["department_id"]),
+                department_id=did,
                 code=str(data["code"]),
                 name=str(data["name"]),
                 degree_level=str(data.get("degree_level", "Undergraduate")),
@@ -163,27 +192,42 @@ def list_courses(
     cipher: CipherDep,
 ) -> list[CourseRead]:
     with conn.cursor() as cur:
-        cur.execute("SELECT id, encrypted_payload FROM programs;")
-        progs = {
-            int(r["id"]): decrypt_row(cipher, "programs", int(r["id"]), r["encrypted_payload"])
-            for r in cur.fetchall()
-        }
-        cur.execute("SELECT id, encrypted_payload FROM departments;")
-        depts = {
-            int(r["id"]): decrypt_row(cipher, "departments", int(r["id"]), r["encrypted_payload"])
-            for r in cur.fetchall()
-        }
         cur.execute(
-            "SELECT id, department_id, program_id, encrypted_payload FROM courses ORDER BY id ASC;"
+            """
+            SELECT c.id, c.department_id, c.program_id, c.encrypted_payload,
+                   p.encrypted_payload AS prog_payload,
+                   d.encrypted_payload AS dept_payload
+            FROM courses c
+            LEFT JOIN programs p ON p.id = c.program_id
+            LEFT JOIN departments d ON d.id = c.department_id
+            ORDER BY c.id ASC;
+            """
         )
         rows = cur.fetchall()
 
+    prog_cache: dict[int, dict[str, Any]] = {}
+    dept_cache: dict[int, dict[str, Any]] = {}
     results: list[CourseRead] = []
     for row in rows:
         cid = int(row["id"])
         data = decrypt_row(cipher, "courses", cid, row["encrypted_payload"])
-        prog = progs.get(int(row["program_id"])) if row.get("program_id") is not None else None
-        dept = depts.get(int(row["department_id"])) if row.get("department_id") is not None else None
+
+        prog = None
+        if row.get("program_id") is not None and row.get("prog_payload") is not None:
+            pid = int(row["program_id"])
+            prog = prog_cache.get(pid)
+            if prog is None:
+                prog = decrypt_row(cipher, "programs", pid, row["prog_payload"])
+                prog_cache[pid] = prog
+
+        dept = None
+        if row.get("department_id") is not None and row.get("dept_payload") is not None:
+            did = int(row["department_id"])
+            dept = dept_cache.get(did)
+            if dept is None:
+                dept = decrypt_row(cipher, "departments", did, row["dept_payload"])
+                dept_cache[did] = dept
+
         results.append(
             CourseRead(
                 id=cid,
@@ -356,36 +400,76 @@ def list_sections(
     cipher: CipherDep,
     term_id: int | None = None,
 ) -> list[SectionRead]:
+    requested_term_id = term_id if term_id is not None else REQUEST_TERM_ID.get()
     with conn.cursor() as cur:
-        resolved_term_id = term_id or get_active_term_id(cur)
-        cur.execute("SELECT id, encrypted_payload FROM programs;")
-        progs = {
-            int(r["id"]): decrypt_row(cipher, "programs", int(r["id"]), r["encrypted_payload"])
-            for r in cur.fetchall()
-        }
-        cur.execute(
-            """
-            SELECT s.id, s.term_id, s.program_id, s.year_level, s.encrypted_payload,
-                   (SELECT COUNT(*) FROM offerings o WHERE o.section_id = s.id) AS offerings_cnt
-            FROM sections s
-            WHERE s.term_id = %s
-            ORDER BY s.id ASC;
-            """,
-            (resolved_term_id,),
-        )
+        if term_id is not None:
+            cur.execute(
+                """
+                WITH off_counts AS (
+                    SELECT section_id, COUNT(*) AS cnt
+                    FROM offerings
+                    WHERE term_id = %s
+                    GROUP BY section_id
+                )
+                SELECT s.id, s.term_id, s.program_id, s.year_level, s.encrypted_payload,
+                       p.encrypted_payload AS prog_payload,
+                       COALESCE(oc.cnt, 0) AS offerings_cnt
+                FROM sections s
+                LEFT JOIN programs p ON p.id = s.program_id
+                LEFT JOIN off_counts oc ON oc.section_id = s.id
+                WHERE s.term_id = %s
+                ORDER BY s.id ASC;
+                """,
+                (term_id, term_id),
+            )
+        else:
+            cur.execute(
+                """
+                WITH active_term AS (
+                    SELECT id
+                    FROM terms
+                    ORDER BY COALESCE(id = %s, FALSE) DESC, is_active DESC, id ASC
+                    LIMIT 1
+                ),
+                off_counts AS (
+                    SELECT o.section_id, COUNT(*) AS cnt
+                    FROM offerings o
+                    JOIN active_term t ON t.id = o.term_id
+                    GROUP BY o.section_id
+                )
+                SELECT s.id, s.term_id, s.program_id, s.year_level, s.encrypted_payload,
+                       p.encrypted_payload AS prog_payload,
+                       COALESCE(oc.cnt, 0) AS offerings_cnt
+                FROM sections s
+                JOIN active_term t ON t.id = s.term_id
+                LEFT JOIN programs p ON p.id = s.program_id
+                LEFT JOIN off_counts oc ON oc.section_id = s.id
+                ORDER BY s.id ASC;
+                """,
+                (requested_term_id,),
+            )
         rows = cur.fetchall()
 
+    prog_cache: dict[int, dict[str, Any]] = {}
     results: list[SectionRead] = []
     for row in rows:
         sid = int(row["id"])
         data = decrypt_row(cipher, "sections", sid, row["encrypted_payload"])
-        prog = progs.get(int(row["program_id"]), {})
+        pid = int(row["program_id"])
+        prog = prog_cache.get(pid)
+        if prog is None:
+            prog = (
+                decrypt_row(cipher, "programs", pid, row["prog_payload"])
+                if row.get("prog_payload") is not None
+                else {}
+            )
+            prog_cache[pid] = prog
         off_cnt = int(row["offerings_cnt"])
         results.append(
             SectionRead(
                 id=sid,
                 term_id=int(row["term_id"]),
-                program_id=int(row["program_id"]),
+                program_id=pid,
                 name=str(data["name"]),
                 year_level=int(row["year_level"]),
                 expected_size=int(data.get("expected_size", 35)),
@@ -467,58 +551,83 @@ def list_offerings(
     cipher: CipherDep,
     term_id: int | None = None,
 ) -> list[OfferingRead]:
+    requested_term_id = term_id if term_id is not None else REQUEST_TERM_ID.get()
     with conn.cursor() as cur:
-        resolved_term_id = term_id or get_active_term_id(cur)
-        cur.execute(
-            """
-            SELECT id, term_id, course_id, section_id, merged_group_key, modality, is_mandatory, encrypted_payload
-            FROM offerings
-            WHERE term_id = %s
-            ORDER BY id ASC;
-            """,
-            (resolved_term_id,),
-        )
-        rows = cur.fetchall()
-        results: list[OfferingRead] = []
-        for row in rows:
-            oid = int(row["id"])
-            data = decrypt_row(cipher, "offerings", oid, row["encrypted_payload"])
+        if term_id is not None:
             cur.execute(
                 """
-                SELECT id, meeting_kind, weekly_count, duration_minutes, modality, encrypted_payload
-                FROM meeting_requirements
-                WHERE offering_id = %s
-                ORDER BY id ASC;
+                SELECT
+                    o.id, o.term_id, o.course_id, o.section_id, o.merged_group_key,
+                    o.modality, o.is_mandatory, o.encrypted_payload,
+                    mr.id AS mr_id, mr.meeting_kind, mr.weekly_count, mr.duration_minutes,
+                    mr.modality AS mr_modality, mr.encrypted_payload AS mr_payload
+                FROM offerings o
+                LEFT JOIN meeting_requirements mr ON mr.offering_id = o.id
+                WHERE o.term_id = %s
+                ORDER BY o.id ASC, mr.id ASC;
                 """,
-                (oid,),
+                (term_id,),
             )
-            meetings: list[MeetingRequirementCreate] = []
-            for m in cur.fetchall():
-                m_data = decrypt_row(cipher, "meeting_requirements", int(m["id"]), m["encrypted_payload"])
-                meetings.append(
-                    MeetingRequirementCreate(
-                        meeting_kind=m["meeting_kind"],
-                        weekly_count=int(m["weekly_count"]),
-                        duration_minutes=int(m["duration_minutes"]),
-                        modality=m["modality"],
-                        required_room_type=m_data.get("required_room_type"),
-                        same_faculty_required=bool(m_data.get("same_faculty_required", True)),
-                    )
+        else:
+            cur.execute(
+                """
+                WITH active_term AS (
+                    SELECT id
+                    FROM terms
+                    ORDER BY COALESCE(id = %s, FALSE) DESC, is_active DESC, id ASC
+                    LIMIT 1
                 )
-            results.append(
-                OfferingRead(
-                    id=oid,
-                    term_id=int(row["term_id"]),
-                    course_id=int(row["course_id"]),
-                    section_id=int(row["section_id"]),
-                    merged_group_key=row.get("merged_group_key"),
-                    modality=row["modality"],
-                    is_mandatory=bool(row["is_mandatory"]),
-                    meetings=meetings,
-                    course_code=str(data.get("course_code", "")),
-                    section_name=str(data.get("section_name", "")),
+                SELECT
+                    o.id, o.term_id, o.course_id, o.section_id, o.merged_group_key,
+                    o.modality, o.is_mandatory, o.encrypted_payload,
+                    mr.id AS mr_id, mr.meeting_kind, mr.weekly_count, mr.duration_minutes,
+                    mr.modality AS mr_modality, mr.encrypted_payload AS mr_payload
+                FROM offerings o
+                JOIN active_term t ON t.id = o.term_id
+                LEFT JOIN meeting_requirements mr ON mr.offering_id = o.id
+                ORDER BY o.id ASC, mr.id ASC;
+                """,
+                (requested_term_id,),
+            )
+        rows = cur.fetchall()
+
+    offerings_by_id: dict[int, dict[str, Any]] = {}
+    meetings_by_offering: dict[int, list[MeetingRequirementCreate]] = {}
+    for row in rows:
+        oid = int(row["id"])
+        if oid not in offerings_by_id:
+            offerings_by_id[oid] = row
+            meetings_by_offering[oid] = []
+        if row.get("mr_id") is not None:
+            m_data = decrypt_row(cipher, "meeting_requirements", int(row["mr_id"]), row["mr_payload"])
+            meetings_by_offering[oid].append(
+                MeetingRequirementCreate(
+                    meeting_kind=row["meeting_kind"],
+                    weekly_count=int(row["weekly_count"]),
+                    duration_minutes=int(row["duration_minutes"]),
+                    modality=row["mr_modality"],
+                    required_room_type=m_data.get("required_room_type"),
+                    same_faculty_required=bool(m_data.get("same_faculty_required", True)),
                 )
             )
+
+    results: list[OfferingRead] = []
+    for oid, row in offerings_by_id.items():
+        data = decrypt_row(cipher, "offerings", oid, row["encrypted_payload"])
+        results.append(
+            OfferingRead(
+                id=oid,
+                term_id=int(row["term_id"]),
+                course_id=int(row["course_id"]),
+                section_id=int(row["section_id"]),
+                merged_group_key=row.get("merged_group_key"),
+                modality=row["modality"],
+                is_mandatory=bool(row["is_mandatory"]),
+                meetings=meetings_by_offering[oid],
+                course_code=str(data.get("course_code", "")),
+                section_name=str(data.get("section_name", "")),
+            )
+        )
     return results
 
 

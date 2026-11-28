@@ -8,6 +8,7 @@ from app.core.exceptions import NotFoundError
 from app.schemas.common import MessageResponse
 from app.schemas.scheduling import ExperimentCreate
 from app.services.db_helpers import (
+    REQUEST_TERM_ID,
     decrypt_row,
     encrypt_row,
     get_active_term_id,
@@ -28,18 +29,7 @@ ALGORITHM_DISPLAY: dict[str, tuple[str, str]] = {
 }
 
 
-def _aggregate_experiment_results(cur: Any, cipher: CipherDep, experiment_id: int) -> tuple[list[dict[str, Any]], int]:
-    cur.execute(
-        """
-        SELECT id, algorithm, paired_seed, is_feasible, hard_conflicts, encrypted_payload
-        FROM benchmark_results
-        WHERE experiment_id = %s
-        ORDER BY id ASC;
-        """,
-        (experiment_id,),
-    )
-    rows = cur.fetchall()
-
+def _aggregate_rows(rows: list[dict[str, Any]], cipher: CipherDep) -> tuple[list[dict[str, Any]], int]:
     grouped: dict[str, list[dict[str, Any]]] = {}
     for row in rows:
         bid = int(row["id"])
@@ -80,63 +70,98 @@ def _aggregate_experiment_results(cur: Any, cipher: CipherDep, experiment_id: in
     return methods, len(rows)
 
 
+def _aggregate_experiment_results(cur: Any, cipher: CipherDep, experiment_id: int) -> tuple[list[dict[str, Any]], int]:
+    cur.execute(
+        """
+        SELECT id, algorithm, paired_seed, is_feasible, hard_conflicts, encrypted_payload
+        FROM benchmark_results
+        WHERE experiment_id = %s
+        ORDER BY id ASC;
+        """,
+        (experiment_id,),
+    )
+    return _aggregate_rows(cur.fetchall(), cipher)
+
+
 @router.get("", summary="List benchmark experiments and reproducibility records")
 def list_experiments(
     _principal: CurrentPrincipalDep,
     conn: DbDep,
     cipher: CipherDep,
 ) -> list[dict[str, Any]]:
+    requested_term_id = REQUEST_TERM_ID.get()
     with conn.cursor() as cur:
-        term_id = get_active_term_id(cur)
         cur.execute(
             """
+            WITH active_term AS (
+                SELECT id
+                FROM terms
+                ORDER BY COALESCE(id = %s, FALSE) DESC, is_active DESC, id ASC
+                LIMIT 1
+            )
             SELECT e.id, e.term_id, e.instance_id, e.code_commit_sha, e.status,
                    e.encrypted_payload, e.created_at, e.completed_at,
                    si.normalized_input_hash, p.policy_hash
             FROM experiments e
+            JOIN active_term t ON t.id = e.term_id
             JOIN schedule_instances si ON si.id = e.instance_id
             JOIN policies p ON p.id = si.policy_version_id
-            WHERE e.term_id = %s
             ORDER BY e.created_at DESC, e.id DESC;
             """,
-            (term_id,),
+            (requested_term_id,),
         )
         rows = cur.fetchall()
-        results: list[dict[str, Any]] = []
-        for row in rows:
-            eid = int(row["id"])
-            data = decrypt_row(cipher, "experiments", eid, row["encrypted_payload"])
-            methods, completed_runs = _aggregate_experiment_results(cur, cipher, eid)
-            ih = str(row["normalized_input_hash"])
-            ph = str(row["policy_hash"])
-            algorithms = list(data.get("algorithms", []))
-            seeds = list(data.get("seeds", []))
-            results.append(
-                {
-                    "id": eid,
-                    "code": str(data.get("code", f"EXP-{eid:03d}")),
-                    "name": str(data.get("name", f"Experiment #{eid}")),
-                    "experiment_code": str(data.get("experiment_code", "E1")),
-                    "dataset_label": str(data.get("dataset_label", "Active Term Pilot")),
-                    "snapshot_code": str(data.get("snapshot_code", f"SNAP-{term_id}-{int(row['instance_id']):03d}")),
-                    "policy_tag": str(data.get("policy_tag", "POL-2026-1.4")),
-                    "status": str(row["status"]),
-                    "algorithms": algorithms,
-                    "seeds": seeds,
-                    "completed_runs": completed_runs,
-                    "total_planned_runs": len(algorithms) * len(seeds),
-                    "time_limit_seconds": int(data.get("time_limit_seconds", 300)),
-                    "reproducibility": [
-                        {"label": "Input hash", "value": f"{ih[:6]}…{ih[-4:]}"},
-                        {"label": "Policy hash", "value": f"{ph[:6]}…{ph[-4:]}"},
-                        {"label": "Model version", "value": str(data.get("solver_version", "joint-v0.8.2"))},
-                        {"label": "Compute profile", "value": str(data.get("compute_profile", "8 vCPU · 16 GB"))},
-                        {"label": "Code commit", "value": str(row["code_commit_sha"])},
-                    ],
-                    "methods": methods,
-                    "created_at": row["created_at"].isoformat(),
-                }
+        results_by_exp: dict[int, list[dict[str, Any]]] = {}
+        if rows:
+            exp_ids = [int(r["id"]) for r in rows]
+            cur.execute(
+                """
+                SELECT id, experiment_id, algorithm, paired_seed, is_feasible, hard_conflicts, encrypted_payload
+                FROM benchmark_results
+                WHERE experiment_id = ANY(%s)
+                ORDER BY id ASC;
+                """,
+                (exp_ids,),
             )
+            for br in cur.fetchall():
+                results_by_exp.setdefault(int(br["experiment_id"]), []).append(br)
+
+    results: list[dict[str, Any]] = []
+    for row in rows:
+        eid = int(row["id"])
+        term_id = int(row["term_id"])
+        data = decrypt_row(cipher, "experiments", eid, row["encrypted_payload"])
+        methods, completed_runs = _aggregate_rows(results_by_exp.get(eid, []), cipher)
+        ih = str(row["normalized_input_hash"])
+        ph = str(row["policy_hash"])
+        algorithms = list(data.get("algorithms", []))
+        seeds = list(data.get("seeds", []))
+        results.append(
+            {
+                "id": eid,
+                "code": str(data.get("code", f"EXP-{eid:03d}")),
+                "name": str(data.get("name", f"Experiment #{eid}")),
+                "experiment_code": str(data.get("experiment_code", "E1")),
+                "dataset_label": str(data.get("dataset_label", "Active Term Pilot")),
+                "snapshot_code": str(data.get("snapshot_code", f"SNAP-{term_id}-{int(row['instance_id']):03d}")),
+                "policy_tag": str(data.get("policy_tag", "POL-2026-1.4")),
+                "status": str(row["status"]),
+                "algorithms": algorithms,
+                "seeds": seeds,
+                "completed_runs": completed_runs,
+                "total_planned_runs": len(algorithms) * len(seeds),
+                "time_limit_seconds": int(data.get("time_limit_seconds", 300)),
+                "reproducibility": [
+                    {"label": "Input hash", "value": f"{ih[:6]}…{ih[-4:]}"},
+                    {"label": "Policy hash", "value": f"{ph[:6]}…{ph[-4:]}"},
+                    {"label": "Model version", "value": str(data.get("solver_version", "joint-v0.8.2"))},
+                    {"label": "Compute profile", "value": str(data.get("compute_profile", "8 vCPU · 16 GB"))},
+                    {"label": "Code commit", "value": str(row["code_commit_sha"])},
+                ],
+                "methods": methods,
+                "created_at": row["created_at"].isoformat(),
+            }
+        )
     return results
 
 

@@ -89,13 +89,71 @@ def list_terms(_principal: CurrentPrincipalDep, conn: DbDep, cipher: CipherDep) 
     with conn.cursor() as cur:
         cur.execute(
             """
-            SELECT id, timezone, is_active, is_archived, official_version_id, revision, encrypted_payload
-            FROM terms
-            ORDER BY is_active DESC, id ASC;
+            SELECT
+                t.id, t.timezone, t.is_active, t.is_archived, t.official_version_id,
+                t.revision, t.encrypted_payload,
+                ad.id AS ad_id, ad.day_index AS ad_day_index,
+                ad.is_teaching_day AS ad_is_teaching_day, ad.encrypted_payload AS ad_payload
+            FROM terms t
+            LEFT JOIN academic_days ad ON ad.term_id = t.id
+            ORDER BY t.is_active DESC, t.id ASC, ad.day_index ASC;
             """
         )
         rows = cur.fetchall()
-        return [_row_to_term_read(row, cur, cipher) for row in rows]
+
+    terms_by_id: dict[int, dict[str, Any]] = {}
+    days_by_term: dict[int, list[AcademicDayConfig]] = {}
+    for row in rows:
+        tid = int(row["id"])
+        if tid not in terms_by_id:
+            terms_by_id[tid] = row
+            days_by_term[tid] = []
+        if row.get("ad_id") is not None:
+            did = int(row["ad_id"])
+            ad_data = decrypt_row(cipher, "academic_days", did, row["ad_payload"])
+            windows = ad_data.get("operating_windows") or [{"start": "08:00", "end": "17:00"}]
+            first_win = windows[0] if windows else {"start": "08:00", "end": "17:00"}
+            day_idx = int(row["ad_day_index"])
+            days_by_term[tid].append(
+                AcademicDayConfig(
+                    day_index=day_idx,
+                    day_name=str(ad_data.get("day_name", DAY_NAMES[day_idx % 7])),
+                    is_teaching_day=bool(row["ad_is_teaching_day"]),
+                    start_time=_parse_time_str(str(first_win.get("start", "08:00")), time(8, 0)),
+                    end_time=_parse_time_str(str(first_win.get("end", "17:00")), time(17, 0)),
+                    breaks=list(ad_data.get("breaks", [])),
+                )
+            )
+
+    results: list[TermRead] = []
+    for tid, row in terms_by_id.items():
+        data = decrypt_row(cipher, "terms", tid, row["encrypted_payload"])
+        campus = data.get("campus_hours") or {"start": "08:00", "end": "17:00"}
+        granularity = int(data.get("slot_granularity_minutes", 30))
+        academic_days = days_by_term[tid]
+        teaching_days_count = sum(1 for d in academic_days if d.is_teaching_day) or 5
+        slots_per_day = max(1, (8 * 60) // max(15, granularity))
+        results.append(
+            TermRead(
+                id=tid,
+                code=str(data["code"]),
+                label=str(data["label"]),
+                semester=str(data["semester"]),
+                timezone=str(row["timezone"]),
+                start_date=data.get("start_date"),
+                end_date=data.get("end_date"),
+                slot_granularity_minutes=granularity,
+                campus_start=str(campus.get("start", "08:00")),
+                campus_end=str(campus.get("end", "17:00")),
+                is_active=bool(row["is_active"]),
+                is_archived=bool(row["is_archived"]),
+                official_version_id=row.get("official_version_id"),
+                revision=int(row["revision"]),
+                academic_days=academic_days,
+                total_teaching_slots=teaching_days_count * slots_per_day,
+            )
+        )
+    return results
 
 
 @router.post("", response_model=TermRead, summary="Create academic term and slot grid")

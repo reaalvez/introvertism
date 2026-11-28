@@ -1,0 +1,27 @@
+/* ==========================================================================
+   Rooms & Facilities Page
+   3-column room summary metric strip and inline table utilization bar.
+   ========================================================================== */
+
+.room-metrics {
+  grid-template-columns: repeat(3, 1fr);
+}
+
+.util-cell {
+  display: grid;
+  grid-template-columns: 30px 90px;
+  align-items: center;
+  gap: 7px;
+}
+
+@media (max-width: 800px) {
+  .room-metrics {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+@media (max-width: 540px) {
+  .room-metrics {
+    grid-template-columns: 1fr;
+  }
+}

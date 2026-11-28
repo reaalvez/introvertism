@@ -1,0 +1,63 @@
+/* ==========================================================================
+   Benchmarks & Reproducibility Page
+   Experiment comparison header, controls split layout, and seed/hash grid.
+   ========================================================================== */
+
+.experiment-head {
+  padding: 19px;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+}
+
+.experiment-head h2 {
+  font-size: 15px;
+  margin: 7px 0 3px;
+}
+
+.experiment-head p {
+  font-size: 9px;
+  color: var(--muted);
+  margin: 0;
+}
+
+.benchmark-bottom {
+  display: grid;
+  grid-template-columns: 1.3fr 1fr;
+  gap: 16px;
+  margin-top: 16px;
+}
+
+.benchmark-bottom > .card {
+  padding: 19px;
+}
+
+.repro-list {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px;
+  margin: 17px 0;
+}
+
+.repro-list span {
+  display: flex;
+  flex-direction: column;
+  background: #f7f9fb;
+  padding: 10px;
+  border-radius: 5px;
+}
+
+.repro-list small {
+  font-size: 8px;
+  color: var(--muted);
+}
+
+.repro-list code {
+  font-size: 10px;
+}
+
+@media (max-width: 800px) {
+  .benchmark-bottom {
+    grid-template-columns: 1fr;
+  }
+}

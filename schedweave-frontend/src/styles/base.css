@@ -1,0 +1,54 @@
+/* ==========================================================================
+   Base Element Styles
+   Placed inside Tailwind's @layer base so any utility classes retain priority.
+   ========================================================================== */
+
+@layer base {
+  :root {
+    color: #1d2939;
+    background: #f5f7fa;
+    font-family: "DM Sans", sans-serif;
+    font-synthesis: none;
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: #cbd3df transparent;
+  }
+
+  body {
+    min-width: 320px;
+    min-height: 100vh;
+  }
+
+  button,
+  input,
+  select,
+  textarea {
+    font: inherit;
+  }
+
+  button {
+    cursor: pointer;
+  }
+
+  button:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    outline: 3px solid rgba(31, 77, 158, 0.22);
+    outline-offset: 2px;
+  }
+
+  h1,
+  h2,
+  h3 {
+    font-family: "Manrope", sans-serif;
+    color: #14213a;
+  }
+
+  table {
+    border-collapse: collapse;
+    width: 100%;
+  }
+}

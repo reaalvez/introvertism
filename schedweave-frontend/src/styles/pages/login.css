@@ -1,0 +1,194 @@
+/* ==========================================================================
+   Login Page
+   Split-screen authentication view: left branding panel and right sign-in
+   card with role selector and status/error alerts.
+   ========================================================================== */
+
+.login-page {
+  min-height: 100vh;
+  display: grid;
+  grid-template-columns: 1.15fr 0.85fr;
+}
+
+.login-brand {
+  padding: 45px 7vw;
+  background: #102448;
+  color: #fff;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  position: relative;
+  overflow: hidden;
+}
+
+/* Decorative radial ring in the bottom-right corner */
+.login-brand::after {
+  content: "";
+  position: absolute;
+  width: 440px;
+  height: 440px;
+  border: 90px solid rgba(255, 255, 255, 0.035);
+  border-radius: 50%;
+  right: -180px;
+  bottom: -150px;
+}
+
+.brand-mark {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  z-index: 1;
+}
+
+.brand-mark img {
+  width: 55px;
+  height: 55px;
+  border-radius: 50%;
+}
+
+.brand-mark span {
+  display: flex;
+  flex-direction: column;
+}
+
+.brand-mark strong {
+  font: 700 20px Manrope;
+}
+
+.brand-mark small {
+  font-size: 10px;
+  color: #9fb2cf;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+
+.login-brand h1 {
+  color: #fff;
+  font-size: 42px;
+  line-height: 1.13;
+  letter-spacing: -0.045em;
+  margin: 18px 0;
+}
+
+.login-brand p {
+  max-width: 580px;
+  color: #b8c8df;
+  font-size: 14px;
+  line-height: 1.7;
+}
+
+.login-brand footer {
+  font-size: 10px;
+  color: #8197b8;
+}
+
+.login-panel {
+  display: grid;
+  place-items: center;
+  padding: 30px;
+  background: #f8fafc;
+}
+
+.login-card {
+  width: min(385px, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.login-card > img {
+  width: 62px;
+  height: 62px;
+  border-radius: 50%;
+  margin: auto;
+}
+
+.login-card h2 {
+  text-align: center;
+  font-size: 22px;
+  margin: 5px 0 0;
+}
+
+.login-card > p {
+  text-align: center;
+  margin: -8px 0 8px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.login-card > label {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.login-card input {
+  border: 1px solid #d7dde6;
+  border-radius: 6px;
+  min-height: 35px;
+  padding: 8px 10px;
+  background: #fbfcfe;
+  color: #344054;
+  font-size: 11px;
+}
+
+.login-card > .btn {
+  height: 42px;
+}
+
+.login-card > small {
+  text-align: center;
+  color: var(--muted);
+  font-size: 9px;
+}
+
+.login-card .select-wrap select {
+  height: 38px;
+}
+
+.login-notice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 11px;
+  border-radius: 7px;
+  background: #eef4fd;
+  border: 1px solid #d7e5f8;
+  color: var(--blue);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.login-error {
+  padding: 9px 11px;
+  border-radius: 7px;
+  background: #fce9eb;
+  border: 1px solid #f2c4ca;
+  color: #ac2e3d;
+  font-size: 11px;
+  font-weight: 500;
+}
+
+/* --------------------------------------------------------------------------
+   Responsive Login Breakpoints
+   -------------------------------------------------------------------------- */
+
+@media (max-width: 1100px) {
+  .login-brand h1 {
+    font-size: 34px;
+  }
+}
+
+@media (max-width: 800px) {
+  .login-page {
+    grid-template-columns: 1fr;
+  }
+
+  .login-brand {
+    display: none;
+  }
+
+  .login-panel {
+    min-height: 100vh;
+  }
+}

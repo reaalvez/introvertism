@@ -1,0 +1,400 @@
+/* ==========================================================================
+   Faculty & Availability Page
+   Faculty directory sidebar, availability slot matrix (also shared with
+   Faculty Portal), load strip, subject LEC/LAB hour overrides, and the
+   faculty change-request approval queue.
+   ========================================================================== */
+
+.faculty-layout {
+  display: grid;
+  grid-template-columns: 320px 1fr;
+  gap: 16px;
+}
+
+.faculty-layout > .card {
+  padding: 0;
+}
+
+.faculty-layout > .availability-card {
+  padding: 20px;
+}
+
+.faculty-list {
+  padding: 0 10px 12px;
+}
+
+.faculty-item {
+  width: 100%;
+  border: 1px solid transparent;
+  background: #fff;
+  border-radius: 8px;
+  padding: 10px;
+  display: grid;
+  grid-template-columns: 34px 1fr auto;
+  align-items: center;
+  gap: 9px;
+  text-align: left;
+}
+
+.faculty-item.active {
+  background: #edf4fd;
+  border-color: #cbdcf3;
+}
+
+.faculty-item > span:nth-child(2),
+.load {
+  display: flex;
+  flex-direction: column;
+}
+
+.faculty-item strong {
+  font-size: 11px;
+}
+
+.faculty-item small {
+  font-size: 9px;
+  color: var(--muted);
+}
+
+.load {
+  text-align: right;
+}
+
+/* Teaching load summary strip */
+.load-strip {
+  display: grid;
+  grid-template-columns: 150px 1fr 50px;
+  align-items: center;
+  gap: 15px;
+  background: #f8fafc;
+  padding: 12px;
+  border-radius: 8px;
+  margin-bottom: 15px;
+}
+
+.load-strip > span {
+  display: flex;
+  flex-direction: column;
+  font-size: 10px;
+  color: var(--muted);
+}
+
+.load-strip strong {
+  font-size: 12px;
+  color: var(--ink);
+}
+
+/* Slot availability legend & interactive grid */
+.legend {
+  display: flex;
+  gap: 16px;
+  font-size: 9px;
+  color: var(--muted);
+  margin-bottom: 9px;
+}
+
+.legend span {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.legend i,
+.timetable-footer i {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  background: #e7ebf0;
+}
+
+.legend i.available {
+  background: #c6dbf5;
+}
+
+.legend i.unavailable {
+  background: #f5cdd2;
+}
+
+.availability-grid {
+  display: grid;
+  grid-template-columns: 55px repeat(5, 1fr);
+  gap: 4px;
+}
+
+.availability-grid.compact {
+  max-width: 850px;
+}
+
+.availability-grid strong,
+.availability-grid > span {
+  display: grid;
+  place-items: center;
+  font-size: 9px;
+  color: var(--muted);
+  height: 24px;
+}
+
+.availability-grid button {
+  height: 31px;
+  border: 1px solid #e1e6ed;
+  background: #f6f8fa;
+  border-radius: 4px;
+  color: var(--blue);
+  display: grid;
+  place-items: center;
+}
+
+.availability-grid button.available {
+  background: #dceafb;
+  border-color: #b7d0ee;
+}
+
+.availability-grid button.unavailable {
+  background: #f9dfe2;
+  border-color: #edbfc5;
+}
+
+/* Qualified courses row */
+.qualification-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 18px;
+  padding-top: 15px;
+  border-top: 1px solid var(--line);
+}
+
+.qualification-row > div {
+  margin-right: auto;
+}
+
+.qualification-row h3 {
+  font-size: 11px;
+  margin: 0;
+}
+
+.qualification-row p {
+  font-size: 9px;
+  color: var(--muted);
+  margin: 2px 0;
+}
+
+/* Per-faculty LEC / LAB contact hour overrides */
+.course-hours-panel {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+
+.course-hours-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.course-hours-head h3 {
+  font-size: 12px;
+  margin: 0;
+}
+
+.course-hours-head p {
+  font-size: 10px;
+  color: var(--muted);
+  margin: 2px 0 0;
+}
+
+.course-hours-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.course-hours-controls label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10px;
+  color: var(--muted);
+}
+
+.course-hours-controls input {
+  width: 56px;
+  height: 30px;
+  padding: 4px 6px;
+  border: 1px solid #d7dde6;
+  border-radius: 6px;
+  font-size: 11px;
+  background: #fbfcfe;
+}
+
+.course-hours-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.course-hours-row {
+  display: grid;
+  grid-template-columns: minmax(140px, 1fr) 74px 74px 82px auto;
+  gap: 8px;
+  align-items: center;
+  padding: 8px 10px;
+  background: #f8fafc;
+  border: 1px solid #e7ecf2;
+  border-radius: 7px;
+}
+
+.course-hours-row > div {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.course-hours-row strong {
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.course-hours-row small {
+  font-size: 9px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.course-hours-row label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 9px;
+  color: var(--muted);
+}
+
+.course-hours-row input {
+  height: 28px;
+  padding: 3px 6px;
+  border: 1px solid #d7dde6;
+  border-radius: 5px;
+  font-size: 11px;
+  background: #fff;
+  width: 100%;
+}
+
+/* Faculty change requests queue */
+.change-request-card {
+  margin-top: 16px;
+  padding: 20px;
+}
+
+.change-request-empty {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.change-request-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.change-request-row {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: center;
+  padding: 12px 0;
+  border-bottom: 1px solid #edf0f4;
+}
+
+.change-request-row:first-child {
+  padding-top: 4px;
+}
+
+.change-request-row:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+
+.change-request-body {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.change-request-body strong {
+  font-size: 12px;
+  color: var(--ink);
+}
+
+.change-request-body p {
+  margin: 0;
+  font-size: 11px;
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.change-request-body time {
+  font-size: 10px;
+  color: #8791a0;
+}
+
+.change-request-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+/* --------------------------------------------------------------------------
+   Responsive Faculty Breakpoints
+   -------------------------------------------------------------------------- */
+
+@media (max-width: 1100px) {
+  .faculty-layout {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 800px) {
+  .change-request-row {
+    grid-template-columns: 34px minmax(0, 1fr);
+    align-items: start;
+  }
+
+  .change-request-actions {
+    grid-column: 2;
+    flex-wrap: wrap;
+    margin-top: 6px;
+  }
+}
+
+@media (max-width: 540px) {
+  .faculty-layout {
+    display: block;
+  }
+
+  .faculty-layout > .card:first-child {
+    margin-bottom: 12px;
+  }
+
+  .availability-card {
+    overflow: auto;
+  }
+
+  .availability-grid {
+    min-width: 550px;
+  }
+
+  .legend,
+  .qualification-row {
+    flex-wrap: wrap;
+  }
+}

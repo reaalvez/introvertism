@@ -1,0 +1,72 @@
+/* ==========================================================================
+   Academic Terms Page
+   Term directory list items and teaching day selector pills.
+   ========================================================================== */
+
+.term-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.term-item {
+  border: 1px solid transparent;
+  background: #fff;
+  border-radius: 8px;
+  display: grid;
+  grid-template-columns: 38px 1fr auto auto;
+  gap: 9px;
+  align-items: center;
+  text-align: left;
+  padding: 10px;
+}
+
+.term-item.active {
+  background: #edf4fd;
+  border-color: #c9dcf5;
+}
+
+.term-item > span:nth-child(2) {
+  display: flex;
+  flex-direction: column;
+}
+
+.term-item strong {
+  font-size: 11px;
+}
+
+.term-item small {
+  font-size: 9px;
+  color: var(--muted);
+}
+
+.term-icon {
+  width: 34px;
+  height: 34px;
+  background: #edf1f6;
+  color: #596c87;
+  border-radius: 7px;
+  display: grid;
+  place-items: center;
+}
+
+.day-pills {
+  display: flex;
+  gap: 7px;
+}
+
+.day-pills button {
+  width: 42px;
+  height: 31px;
+  border: 1px solid #dce2e9;
+  background: #fff;
+  border-radius: 6px;
+  font-size: 10px;
+}
+
+.day-pills button.active {
+  background: #e8f0fb;
+  color: var(--blue);
+  border-color: #c7d9f1;
+  font-weight: 700;
+}

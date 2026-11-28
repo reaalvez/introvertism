@@ -19,6 +19,7 @@ A quiet, self-hosted local web workspace for keeping things organized, structure
 npm run dev:full
 
 # Or run individual pieces
+npm run dev:db
 npm run dev:frontend
 npm run dev:backend
 npm run dev:worker

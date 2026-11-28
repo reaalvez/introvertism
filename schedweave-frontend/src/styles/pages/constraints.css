@@ -1,0 +1,149 @@
+/* ==========================================================================
+   Constraints & Policy Page
+   Overview summary cards, rule codes (shared with Diagnostics), lock
+   indicators for hard rules, and weight range sliders for soft rules.
+   ========================================================================== */
+
+.constraint-top {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 15px;
+  margin-bottom: 15px;
+}
+
+.constraint-top > .card {
+  padding: 18px;
+}
+
+.constraint-top small {
+  font-size: 8px;
+  color: var(--muted);
+  letter-spacing: 0.09em;
+}
+
+.constraint-top h2 {
+  font-size: 14px;
+  margin: 6px 0;
+}
+
+.constraint-top p {
+  font-size: 10px;
+  color: var(--muted);
+  max-width: 550px;
+}
+
+.constraint-top .badge {
+  margin-right: 5px;
+}
+
+.constraint-list {
+  padding: 0 18px 15px;
+}
+
+.constraint-list .constraint-row {
+  border-top: 1px solid var(--line);
+}
+
+.constraint-row {
+  display: grid;
+  grid-template-columns: 42px minmax(220px, 1fr) 65px 220px;
+  gap: 12px;
+  align-items: center;
+  padding: 14px 0;
+}
+
+.rule-code {
+  width: 37px;
+  height: 27px;
+  border-radius: 5px;
+  display: grid;
+  place-items: center;
+  background: #edf2f8;
+  color: #335c91;
+  font: 700 10px Manrope;
+}
+
+.rule-code.hard {
+  background: #fbe9eb;
+  color: #ad3040;
+}
+
+.rule-code.soft {
+  background: #e8f0fb;
+  color: #1d58a7;
+}
+
+.constraint-row > div:nth-child(2) strong {
+  font-size: 11px;
+}
+
+.constraint-row p {
+  margin: 2px 0;
+  font-size: 10px;
+  color: var(--muted);
+}
+
+.constraint-row small {
+  font-size: 9px;
+  color: #8992a0;
+}
+
+.locked {
+  font-size: 10px;
+  color: #6a7585;
+  display: flex;
+  gap: 5px;
+  align-items: center;
+}
+
+.weight {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.weight span {
+  font-size: 9px;
+  white-space: nowrap;
+}
+
+.weight input {
+  accent-color: var(--blue);
+  width: 120px;
+}
+
+/* --------------------------------------------------------------------------
+   Responsive Constraints Breakpoints
+   -------------------------------------------------------------------------- */
+
+@media (max-width: 1100px) {
+  .constraint-row {
+    grid-template-columns: 42px 1fr 65px;
+  }
+
+  .constraint-row > .locked,
+  .constraint-row > .weight {
+    grid-column: 2 / -1;
+  }
+}
+
+@media (max-width: 800px) {
+  .constraint-top {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 540px) {
+  .constraint-row {
+    grid-template-columns: 38px 1fr;
+  }
+
+  .constraint-row > .badge {
+    grid-column: 2;
+  }
+
+  .constraint-row > .weight,
+  .constraint-row > .weight input {
+    width: 100%;
+  }
+}

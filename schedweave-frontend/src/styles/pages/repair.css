@@ -1,0 +1,179 @@
+/* ==========================================================================
+   Schedule Repair Page
+   4-step disruption repair progress indicator, impact preview readout,
+   minimal-change diff rows, and approval footer bar.
+   ========================================================================== */
+
+.repair-steps {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  margin-bottom: 18px;
+  position: relative;
+}
+
+.repair-steps::before {
+  content: "";
+  position: absolute;
+  top: 13px;
+  left: 12%;
+  right: 12%;
+  height: 1px;
+  background: #dce2e9;
+}
+
+.repair-steps > div {
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  color: #8a94a3;
+}
+
+.repair-steps span {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: #e8ecf1;
+  border: 3px solid var(--bg);
+  display: grid;
+  place-items: center;
+  font-size: 9px;
+}
+
+.repair-steps strong {
+  font-size: 9px;
+}
+
+.repair-steps .active {
+  color: var(--blue);
+}
+
+.repair-steps .active span {
+  background: var(--blue);
+  color: #fff;
+}
+
+/* Impact preview card */
+.impact-number {
+  text-align: center;
+  font: 800 48px Manrope;
+  color: var(--blue);
+  margin-top: 35px;
+}
+
+.center {
+  text-align: center;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.impact-list {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  text-align: center;
+  margin: 25px 0;
+}
+
+.impact-list span {
+  font-size: 10px;
+  color: var(--muted);
+  display: flex;
+  flex-direction: column;
+}
+
+.impact-list strong {
+  font: 700 17px Manrope;
+  color: var(--ink);
+}
+
+/* Minimal-change diff comparison */
+.diff-row {
+  display: grid;
+  grid-template-columns: 1.2fr 1fr 20px 1fr 1fr 30px;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 15px;
+  border-top: 1px solid var(--line);
+  font-size: 10px;
+}
+
+.diff-row > div:first-child {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.diff-row > span {
+  display: flex;
+  flex-direction: column;
+}
+
+.diff-row small {
+  font-size: 8px;
+  color: var(--muted);
+}
+
+.approval-bar {
+  padding: 15px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: #f7f9fb;
+  border-radius: 0 0 10px 10px;
+}
+
+.approval-bar > span,
+.approval-bar > span > span {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.approval-bar > span > span {
+  align-items: flex-start;
+  flex-direction: column;
+  gap: 0;
+}
+
+.approval-bar strong {
+  font-size: 10px;
+}
+
+.approval-bar small {
+  font-size: 9px;
+  color: var(--muted);
+}
+
+.approval-bar > div {
+  display: flex;
+  gap: 8px;
+}
+
+/* --------------------------------------------------------------------------
+   Responsive Repair Breakpoints
+   -------------------------------------------------------------------------- */
+
+@media (max-width: 800px) {
+  .diff-row {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .diff-row > svg,
+  .diff-row > .icon-btn {
+    display: none;
+  }
+
+  .approval-bar {
+    align-items: flex-start;
+    gap: 10px;
+    flex-direction: column;
+  }
+}
+
+@media (max-width: 540px) {
+  .repair-steps strong {
+    display: none;
+  }
+}

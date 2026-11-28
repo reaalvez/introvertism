@@ -1,0 +1,31 @@
+/* ==========================================================================
+   Design Tokens
+   Global palette, typography colors, borders, and elevation shadows used
+   across the SchedWeave application.
+   ========================================================================== */
+
+:root {
+  /* Brand & accent palette */
+  --blue: #194a91;
+  --blue-2: #245fb6;
+  --blue-3: #eaf1fb;
+  --navy: #0e2242;
+  --gold: #e8b63f;
+
+  /* Neutral ink, surface & border scale */
+  --ink: #172238;
+  --muted: #687489;
+  --line: #e2e7ef;
+  --surface: #fff;
+  --bg: #f5f7fa;
+
+  /* Semantic status colors */
+  --green: #198754;
+  --red: #c43d4b;
+  --amber: #b87508;
+  --violet: #6e55b7;
+  --teal: #168279;
+
+  /* Card elevation */
+  --shadow: 0 1px 2px rgba(16, 24, 40, 0.04), 0 4px 14px rgba(16, 24, 40, 0.035);
+}

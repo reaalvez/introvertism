@@ -1,0 +1,202 @@
+/* ==========================================================================
+   Faculty Self-Service Portal Page
+   Welcome hero banner, portal sub-navigation tabs, personal schedule list,
+   preference satisfaction score, and brush selector palette.
+   ========================================================================== */
+
+.portal-welcome {
+  background: #173f7d;
+  color: #fff;
+  border-radius: 10px;
+  padding: 18px 22px;
+  display: flex;
+  align-items: center;
+  gap: 13px;
+}
+
+.portal-welcome h2 {
+  color: #fff;
+  font-size: 18px;
+  margin: 0;
+}
+
+.portal-welcome p,
+.portal-welcome span {
+  font-size: 9px;
+  margin: 0;
+  color: #c9d8ee;
+}
+
+.portal-welcome > div:last-child {
+  margin-left: auto;
+  width: 180px;
+  display: flex;
+  flex-direction: column;
+}
+
+.portal-welcome > div:last-child small {
+  font-size: 8px;
+  color: #b8cae5;
+}
+
+.portal-welcome > div:last-child strong {
+  font-size: 13px;
+}
+
+.portal-welcome .progress {
+  background: #48699a;
+  margin-top: 5px;
+}
+
+.portal-welcome .progress span {
+  background: var(--gold);
+}
+
+.portal-tabs {
+  margin-top: 12px;
+  border: 1px solid var(--line);
+  background: #fff;
+  border-radius: 8px 8px 0 0;
+}
+
+.portal-grid {
+  display: grid;
+  grid-template-columns: 1.4fr 0.8fr;
+  gap: 16px;
+  margin-top: 16px;
+}
+
+.portal-grid > .card {
+  padding: 19px;
+}
+
+/* Personal teaching schedule rows */
+.personal-list > div {
+  display: grid;
+  grid-template-columns: 42px 4px 1fr auto;
+  gap: 11px;
+  align-items: center;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+
+.personal-list > div > span {
+  display: flex;
+  flex-direction: column;
+}
+
+.personal-list strong {
+  font-size: 10px;
+}
+
+.personal-list small,
+.personal-list p {
+  font-size: 9px;
+  color: var(--muted);
+  margin: 0;
+}
+
+.personal-list i {
+  height: 34px;
+  border-radius: 4px;
+  background: #2e65ad;
+}
+
+.personal-list i.teal {
+  background: var(--teal);
+}
+
+/* Preference satisfaction summary */
+.preference-score {
+  text-align: center;
+  margin: 24px;
+}
+
+.preference-score strong {
+  font: 800 36px Manrope;
+  color: var(--blue);
+  display: block;
+}
+
+.preference-score span {
+  font-size: 9px;
+  color: var(--muted);
+}
+
+.summary-list {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  font-size: 10px;
+  color: #47617f;
+}
+
+.summary-list span {
+  display: flex;
+  gap: 7px;
+}
+
+/* Availability preference brush buttons */
+.preference-options {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 15px;
+}
+
+.preference-options button {
+  border: 1px solid var(--line);
+  background: #fff;
+  border-radius: 6px;
+  padding: 7px 11px;
+  font-size: 9px;
+  display: flex;
+  gap: 5px;
+  align-items: center;
+}
+
+.preference-options button.active {
+  border-color: #aac5e9;
+  background: #eef5fd;
+  color: var(--blue);
+}
+
+.preference-options i {
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+  background: #c8daf2;
+}
+
+.preference-options .p1 {
+  background: #e7eaee;
+}
+
+.preference-options .p2 {
+  background: #ffe6aa;
+}
+
+.preference-options .p3 {
+  background: #f3bcc3;
+}
+
+/* --------------------------------------------------------------------------
+   Responsive Portal Breakpoints
+   -------------------------------------------------------------------------- */
+
+@media (max-width: 800px) {
+  .portal-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 540px) {
+  .portal-welcome {
+    align-items: flex-start;
+    flex-wrap: wrap;
+  }
+
+  .portal-welcome > div:last-child {
+    margin-left: 0;
+    width: 100%;
+  }
+}

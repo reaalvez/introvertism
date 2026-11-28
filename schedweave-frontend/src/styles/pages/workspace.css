@@ -1,0 +1,192 @@
+/* ==========================================================================
+   Timetable Workspace Page
+   Filter toolbar, weekly timetable CSS grid, color-coded class event cards,
+   and bottom legend/validation footer.
+   ========================================================================== */
+
+.workspace-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+
+.workspace-bar > div {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 10px;
+  color: var(--muted);
+}
+
+.timetable-card {
+  padding: 10px;
+  overflow: auto;
+}
+
+.timetable {
+  min-width: 950px;
+  display: grid;
+  grid-template-columns: 56px repeat(5, 1fr);
+  grid-template-rows: 46px repeat(8, minmax(78px, auto));
+  position: relative;
+}
+
+.time-head,
+.day-head,
+.time-row,
+.grid-cell {
+  border-right: 1px solid #e4e8ee;
+  border-bottom: 1px solid #e4e8ee;
+}
+
+.day-head {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+}
+
+.day-head strong {
+  font-size: 11px;
+}
+
+.day-head span {
+  font-size: 9px;
+  color: var(--muted);
+}
+
+.time-row {
+  font-size: 9px;
+  color: var(--muted);
+  padding: 8px 5px;
+}
+
+.grid-cell {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px;
+  min-height: 78px;
+}
+
+/* Scheduled class event block */
+.event {
+  z-index: 2;
+  margin: 0;
+  width: 100%;
+  cursor: pointer;
+  transition: transform 0.12s ease, box-shadow 0.12s ease;
+  border: 0;
+  border-left: 3px solid #2e65ad;
+  border-radius: 5px;
+  padding: 7px;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: #e9f1fc;
+  color: #24436a;
+}
+
+.event:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 3px 10px rgba(16, 36, 72, 0.12);
+}
+
+.event > span {
+  font-size: 8px;
+  font-weight: 700;
+}
+
+.event-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+  font-size: 8px;
+  font-weight: 700;
+}
+
+.event-top time {
+  font-weight: 600;
+  opacity: 0.75;
+  white-space: nowrap;
+}
+
+.event strong {
+  font-size: 9px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.event small {
+  font-size: 7px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Event category color variants */
+.event.teal {
+  background: #e3f4f1;
+  border-color: #18877e;
+  color: #17665f;
+}
+
+.event.violet {
+  background: #f0ebfa;
+  border-color: #7056b2;
+  color: #59468a;
+}
+
+.event.gold {
+  background: #fff3d8;
+  border-color: #ce8b12;
+  color: #835e16;
+}
+
+.timetable-footer {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 10px 8px 2px;
+  font-size: 9px;
+  color: var(--muted);
+}
+
+.timetable-footer span {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+}
+
+.timetable-footer i.blue {
+  background: #a9c6ec;
+}
+
+.timetable-footer i.teal {
+  background: #8ed1c9;
+}
+
+.timetable-footer i.violet {
+  background: #c3b3e8;
+}
+
+.timetable-footer i.gold {
+  background: #efc872;
+}
+
+.timetable-footer .push {
+  margin-left: auto;
+  color: #317052;
+}
+
+@media (max-width: 800px) {
+  .timetable-footer {
+    min-width: 800px;
+  }
+}

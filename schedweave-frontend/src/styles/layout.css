@@ -1,0 +1,319 @@
+/* ==========================================================================
+   Application Shell Layout
+   Persistent sidebar navigation, sticky topbar, user identity cluster,
+   and main content container.
+   ========================================================================== */
+
+.app-shell {
+  min-height: 100vh;
+}
+
+/* --------------------------------------------------------------------------
+   Sidebar Navigation
+   -------------------------------------------------------------------------- */
+
+.sidebar {
+  position: fixed;
+  z-index: 30;
+  inset: 0 auto 0 0;
+  width: 254px;
+  background: #102448;
+  color: #dae4f3;
+  display: flex;
+  flex-direction: column;
+  transition: 0.2s;
+}
+
+.sidebar.collapsed {
+  width: 76px;
+}
+
+.logo {
+  height: 74px;
+  padding: 15px 18px;
+  display: flex;
+  gap: 11px;
+  align-items: center;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+.logo img {
+  width: 43px;
+  height: 43px;
+  border-radius: 50%;
+  object-fit: cover;
+}
+
+.logo span {
+  display: flex;
+  flex-direction: column;
+  white-space: nowrap;
+}
+
+.logo strong {
+  font: 700 17px Manrope;
+  color: #fff;
+}
+
+.logo small {
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  color: #9fb1cb;
+  text-transform: uppercase;
+}
+
+.sidebar nav {
+  padding: 16px 11px;
+  overflow: auto;
+  flex: 1;
+}
+
+.nav-group {
+  margin-bottom: 19px;
+}
+
+.nav-group label {
+  display: block;
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  color: #7186a7;
+  padding: 0 11px 7px;
+}
+
+.nav-group button,
+.sidebar-bottom button {
+  border: 0;
+  background: transparent;
+  color: #b9c7dc;
+  width: 100%;
+  height: 40px;
+  border-radius: 7px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 11px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.nav-group button:hover,
+.sidebar-bottom button:hover {
+  background: rgba(255, 255, 255, 0.07);
+  color: #fff;
+}
+
+.nav-group button.active {
+  background: #fff;
+  color: #173f7d;
+  font-weight: 600;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.15);
+}
+
+/* Unread / pending count pill on nav items */
+.nav-group em {
+  margin-left: auto;
+  background: #cc3f4d;
+  color: #fff;
+  width: 19px;
+  height: 19px;
+  border-radius: 10px;
+  font-style: normal;
+  font-size: 10px;
+  display: grid;
+  place-items: center;
+}
+
+.collapsed .nav-group button,
+.collapsed .sidebar-bottom button {
+  justify-content: center;
+}
+
+.sidebar-bottom {
+  padding: 11px;
+  border-top: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+.mobile-overlay {
+  display: none;
+}
+
+/* --------------------------------------------------------------------------
+   Main Workspace Wrapper & Sticky Topbar
+   -------------------------------------------------------------------------- */
+
+.main-wrap {
+  min-height: 100vh;
+  margin-left: 254px;
+  transition: 0.2s;
+}
+
+.main-wrap.wide {
+  margin-left: 76px;
+}
+
+.topbar {
+  height: 66px;
+  background: #fff;
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 30px;
+  position: sticky;
+  top: 0;
+  z-index: 20;
+}
+
+.menu-btn {
+  display: none;
+}
+
+.term-context {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.term-context span {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.term-context strong {
+  font-size: 13px;
+}
+
+.top-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.bell {
+  position: relative;
+}
+
+.bell i {
+  position: absolute;
+  width: 7px;
+  height: 7px;
+  background: #d64754;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  right: 7px;
+  top: 6px;
+}
+
+.role-switch {
+  display: flex;
+  align-items: center;
+  margin-left: 4px;
+  padding-left: 12px;
+  border-left: 1px solid var(--line);
+}
+
+.role-switch .select-wrap select {
+  border: 0;
+  padding-right: 25px;
+  font-weight: 600;
+}
+
+.user-identity {
+  gap: 10px;
+}
+
+.user-meta {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.2;
+}
+
+.user-meta strong {
+  font-size: 12px;
+  color: var(--ink);
+}
+
+.user-meta small {
+  font-size: 10px;
+  color: var(--muted);
+}
+
+.content {
+  padding: 28px 30px 55px;
+  max-width: 1660px;
+  margin: auto;
+}
+
+/* --------------------------------------------------------------------------
+   Responsive Shell Breakpoints
+   -------------------------------------------------------------------------- */
+
+@media (max-width: 800px) {
+  /* Force full drawer width on mobile even if desktop sidebar was collapsed */
+  .sidebar,
+  .sidebar.collapsed {
+    transform: translateX(-105%);
+    width: 254px;
+    box-shadow: 10px 0 35px rgba(0, 0, 0, 0.2);
+  }
+
+  .sidebar.mobile-open {
+    transform: translateX(0);
+  }
+
+  .main-wrap,
+  .main-wrap.wide {
+    margin-left: 0;
+  }
+
+  .mobile-overlay {
+    display: block;
+    position: fixed;
+    z-index: 25;
+    inset: 0;
+    border: 0;
+    background: rgba(8, 20, 39, 0.42);
+  }
+
+  .menu-btn {
+    display: grid;
+  }
+
+  .topbar {
+    padding: 0 14px;
+  }
+
+  .content {
+    padding: 20px 16px 45px;
+  }
+
+  .term-context span,
+  .role-switch .avatar {
+    display: none;
+  }
+}
+
+@media (max-width: 540px) {
+  .topbar {
+    height: 58px;
+  }
+
+  .term-context,
+  .user-meta small {
+    display: none;
+  }
+
+  .content {
+    padding: 17px 12px 40px;
+  }
+
+  .top-actions {
+    margin-left: auto;
+  }
+
+  .role-switch {
+    padding-left: 8px;
+    margin-left: 0;
+  }
+}

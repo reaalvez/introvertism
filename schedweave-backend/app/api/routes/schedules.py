@@ -9,11 +9,10 @@ from app.schemas.common import MessageResponse
 from app.schemas.scheduling import ScheduleEventRead, ScheduleOverrideRequest, WorkflowActionRequest
 from app.services.db_helpers import (
     DAY_NAMES,
+    REQUEST_TERM_ID,
     decrypt_row,
     encrypt_row,
     end_time_from_start,
-    get_active_term_row,
-    get_latest_version_row,
     next_id,
     record_audit_event,
     time_from_slot,
@@ -25,20 +24,7 @@ from app.solver.validator import IndependentScheduleValidator
 router = APIRouter(prefix="/schedules", tags=["Timetable Workspace & Publication"])
 
 
-def _fetch_events_for_version(version_id: int, conn: DbDep, cipher: CipherDep) -> list[ScheduleEventRead]:
-    with conn.cursor() as cur:
-        cur.execute(
-            """
-            SELECT id, version_id, offering_id, faculty_id, room_id,
-                   day_index, duration_slots, is_pinned, is_unassigned, encrypted_payload
-            FROM schedule_events
-            WHERE version_id = %s
-            ORDER BY day_index ASC, start_slot ASC, id ASC;
-            """,
-            (version_id,),
-        )
-        rows = cur.fetchall()
-
+def _rows_to_schedule_events(rows: list[dict[str, Any]], cipher: CipherDep) -> list[ScheduleEventRead]:
     events: list[ScheduleEventRead] = []
     for row in rows:
         ev_id = int(row["id"])
@@ -71,6 +57,22 @@ def _fetch_events_for_version(version_id: int, conn: DbDep, cipher: CipherDep) -
     return events
 
 
+def _fetch_events_for_version(version_id: int, conn: DbDep, cipher: CipherDep) -> list[ScheduleEventRead]:
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT id, version_id, offering_id, faculty_id, room_id,
+                   day_index, duration_slots, is_pinned, is_unassigned, encrypted_payload
+            FROM schedule_events
+            WHERE version_id = %s
+            ORDER BY day_index ASC, start_slot ASC, id ASC;
+            """,
+            (version_id,),
+        )
+        rows = cur.fetchall()
+    return _rows_to_schedule_events(rows, cipher)
+
+
 @router.get("/versions", summary="List schedule versions for active term")
 def list_schedule_versions(
     _principal: CurrentPrincipalDep,
@@ -78,20 +80,56 @@ def list_schedule_versions(
     cipher: CipherDep,
     term_id: int | None = None,
 ) -> list[dict[str, Any]]:
+    requested_term_id = term_id if term_id is not None else REQUEST_TERM_ID.get()
     with conn.cursor() as cur:
-        resolved_term_id = term_id or int(get_active_term_row(cur)["id"])
-        cur.execute(
-            """
-            SELECT sv.id, sv.term_id, sv.solver_run_id, sv.state, sv.revision,
-                   sv.is_hard_validated, sv.published_at, sv.encrypted_payload,
-                   sv.created_at, sv.updated_at,
-                   (SELECT COUNT(*) FROM schedule_events se WHERE se.version_id = sv.id) AS event_count
-            FROM schedule_versions sv
-            WHERE sv.term_id = %s
-            ORDER BY sv.updated_at DESC, sv.id DESC;
-            """,
-            (resolved_term_id,),
-        )
+        if term_id is not None:
+            cur.execute(
+                """
+                WITH ev_counts AS (
+                    SELECT se.version_id, COUNT(*) AS cnt
+                    FROM schedule_events se
+                    JOIN schedule_versions sv2 ON sv2.id = se.version_id
+                    WHERE sv2.term_id = %s
+                    GROUP BY se.version_id
+                )
+                SELECT sv.id, sv.term_id, sv.solver_run_id, sv.state, sv.revision,
+                       sv.is_hard_validated, sv.published_at, sv.encrypted_payload,
+                       sv.created_at, sv.updated_at,
+                       COALESCE(ec.cnt, 0) AS event_count
+                FROM schedule_versions sv
+                LEFT JOIN ev_counts ec ON ec.version_id = sv.id
+                WHERE sv.term_id = %s
+                ORDER BY sv.updated_at DESC, sv.id DESC;
+                """,
+                (term_id, term_id),
+            )
+        else:
+            cur.execute(
+                """
+                WITH active_term AS (
+                    SELECT id
+                    FROM terms
+                    ORDER BY COALESCE(id = %s, FALSE) DESC, is_active DESC, id ASC
+                    LIMIT 1
+                ),
+                ev_counts AS (
+                    SELECT se.version_id, COUNT(*) AS cnt
+                    FROM schedule_events se
+                    JOIN schedule_versions sv2 ON sv2.id = se.version_id
+                    JOIN active_term t ON t.id = sv2.term_id
+                    GROUP BY se.version_id
+                )
+                SELECT sv.id, sv.term_id, sv.solver_run_id, sv.state, sv.revision,
+                       sv.is_hard_validated, sv.published_at, sv.encrypted_payload,
+                       sv.created_at, sv.updated_at,
+                       COALESCE(ec.cnt, 0) AS event_count
+                FROM schedule_versions sv
+                JOIN active_term t ON t.id = sv.term_id
+                LEFT JOIN ev_counts ec ON ec.version_id = sv.id
+                ORDER BY sv.updated_at DESC, sv.id DESC;
+                """,
+                (requested_term_id,),
+            )
         rows = cur.fetchall()
 
     versions: list[dict[str, Any]] = []
@@ -124,30 +162,84 @@ def get_active_schedule_detail(
     cipher: CipherDep,
     version_id: int | None = None,
 ) -> dict[str, Any]:
+    requested_term_id = REQUEST_TERM_ID.get()
     with conn.cursor() as cur:
-        term_row = get_active_term_row(cur)
-        term_id = int(term_row["id"])
-        term_data = decrypt_row(cipher, "terms", term_id, term_row["encrypted_payload"])
-
         if version_id is not None:
             cur.execute(
                 """
-                SELECT id, term_id, solver_run_id, state, revision, is_hard_validated,
-                       published_at, encrypted_payload, created_at, updated_at
-                FROM schedule_versions
-                WHERE id = %s;
+                WITH active_term AS (
+                    SELECT id, encrypted_payload
+                    FROM terms
+                    ORDER BY COALESCE(id = %s, FALSE) DESC, is_active DESC, id ASC
+                    LIMIT 1
+                )
+                SELECT
+                    t.id AS term_id,
+                    t.encrypted_payload AS term_payload,
+                    sv.id AS version_id,
+                    sv.term_id AS version_term_id,
+                    sv.solver_run_id,
+                    sv.state,
+                    sv.revision,
+                    sv.is_hard_validated,
+                    sv.encrypted_payload AS version_payload,
+                    sv.updated_at
+                FROM active_term t
+                LEFT JOIN schedule_versions sv ON sv.id = %s;
                 """,
-                (version_id,),
+                (requested_term_id, version_id),
             )
-            ver = cur.fetchone()
         else:
-            ver = get_latest_version_row(cur, term_id)
-
+            cur.execute(
+                """
+                WITH active_term AS (
+                    SELECT id, encrypted_payload
+                    FROM terms
+                    ORDER BY COALESCE(id = %s, FALSE) DESC, is_active DESC, id ASC
+                    LIMIT 1
+                ),
+                latest_ver AS (
+                    SELECT sv.id, sv.term_id, sv.solver_run_id, sv.state, sv.revision,
+                           sv.is_hard_validated, sv.encrypted_payload, sv.updated_at
+                    FROM schedule_versions sv
+                    JOIN active_term t ON t.id = sv.term_id
+                    ORDER BY
+                        CASE
+                            WHEN sv.state = 'Draft' THEN 0
+                            WHEN sv.state = 'InReview' THEN 1
+                            WHEN sv.state = 'Approved' THEN 2
+                            ELSE 3
+                        END,
+                        sv.updated_at DESC,
+                        sv.id DESC
+                    LIMIT 1
+                )
+                SELECT
+                    t.id AS term_id,
+                    t.encrypted_payload AS term_payload,
+                    lv.id AS version_id,
+                    lv.term_id AS version_term_id,
+                    lv.solver_run_id,
+                    lv.state,
+                    lv.revision,
+                    lv.is_hard_validated,
+                    lv.encrypted_payload AS version_payload,
+                    lv.updated_at
+                FROM active_term t
+                LEFT JOIN latest_ver lv ON TRUE;
+                """,
+                (requested_term_id,),
+            )
+        ver = cur.fetchone()
         if ver is None:
+            raise NotFoundError("No academic terms found in database.")
+        if ver.get("version_id") is None:
             raise NotFoundError("No schedule versions exist for the active term.")
 
-        vid = int(ver["id"])
-        ver_data = decrypt_row(cipher, "schedule_versions", vid, ver["encrypted_payload"])
+        term_id = int(ver["term_id"])
+        term_data = decrypt_row(cipher, "terms", term_id, ver["term_payload"])
+        vid = int(ver["version_id"])
+        ver_data = decrypt_row(cipher, "schedule_versions", vid, ver["version_payload"])
 
         # Compute weekday dates from term start_date
         start_str = term_data.get("start_date") or "2026-08-10"
@@ -161,25 +253,38 @@ def get_active_schedule_detail(
         }
 
         cur.execute("SELECT id, encrypted_payload FROM rooms WHERE is_active = TRUE ORDER BY id ASC;")
-        room_options = [
-            {"id": int(r["id"]), "code": str(decrypt_row(cipher, "rooms", int(r["id"]), r["encrypted_payload"])["code"])}
-            for r in cur.fetchall()
-        ]
+        room_rows = cur.fetchall()
         cur.execute("SELECT id, encrypted_payload FROM faculty ORDER BY id ASC;")
-        faculty_options = [
-            {
-                "id": int(r["id"]),
-                "full_name": str(decrypt_row(cipher, "faculty", int(r["id"]), r["encrypted_payload"])["full_name"]),
-            }
-            for r in cur.fetchall()
-        ]
+        faculty_rows = cur.fetchall()
+        cur.execute(
+            """
+            SELECT id, version_id, offering_id, faculty_id, room_id,
+                   day_index, duration_slots, is_pinned, is_unassigned, encrypted_payload
+            FROM schedule_events
+            WHERE version_id = %s
+            ORDER BY day_index ASC, start_slot ASC, id ASC;
+            """,
+            (vid,),
+        )
+        event_rows = cur.fetchall()
 
-    events = _fetch_events_for_version(vid, conn, cipher)
+    room_options = [
+        {"id": int(r["id"]), "code": str(decrypt_row(cipher, "rooms", int(r["id"]), r["encrypted_payload"])["code"])}
+        for r in room_rows
+    ]
+    faculty_options = [
+        {
+            "id": int(r["id"]),
+            "full_name": str(decrypt_row(cipher, "faculty", int(r["id"]), r["encrypted_payload"])["full_name"]),
+        }
+        for r in faculty_rows
+    ]
+    events = _rows_to_schedule_events(event_rows, cipher)
     sections = sorted({ev.section for ev in events if ev.section})
     return {
         "version": {
             "id": vid,
-            "term_id": int(ver["term_id"]),
+            "term_id": int(ver["version_term_id"]),
             "state": str(ver["state"]),
             "revision": int(ver["revision"]),
             "label": str(ver_data.get("label", f"{ver['state']} v{ver['revision']}")),
@@ -200,12 +305,41 @@ def get_active_schedule(
     conn: DbDep,
     cipher: CipherDep,
 ) -> list[ScheduleEventRead]:
+    requested_term_id = REQUEST_TERM_ID.get()
     with conn.cursor() as cur:
-        term_row = get_active_term_row(cur)
-        ver = get_latest_version_row(cur, int(term_row["id"]))
-    if ver is None:
-        return []
-    return _fetch_events_for_version(int(ver["id"]), conn, cipher)
+        cur.execute(
+            """
+            WITH active_term AS (
+                SELECT id
+                FROM terms
+                ORDER BY COALESCE(id = %s, FALSE) DESC, is_active DESC, id ASC
+                LIMIT 1
+            ),
+            latest_ver AS (
+                SELECT sv.id
+                FROM schedule_versions sv
+                JOIN active_term t ON t.id = sv.term_id
+                ORDER BY
+                    CASE
+                        WHEN sv.state = 'Draft' THEN 0
+                        WHEN sv.state = 'InReview' THEN 1
+                        WHEN sv.state = 'Approved' THEN 2
+                        ELSE 3
+                    END,
+                    sv.updated_at DESC,
+                    sv.id DESC
+                LIMIT 1
+            )
+            SELECT se.id, se.version_id, se.offering_id, se.faculty_id, se.room_id,
+                   se.day_index, se.duration_slots, se.is_pinned, se.is_unassigned, se.encrypted_payload
+            FROM schedule_events se
+            JOIN latest_ver lv ON lv.id = se.version_id
+            ORDER BY se.day_index ASC, se.start_slot ASC, se.id ASC;
+            """,
+            (requested_term_id,),
+        )
+        rows = cur.fetchall()
+    return _rows_to_schedule_events(rows, cipher)
 
 
 @router.get("/{version_id}", response_model=list[ScheduleEventRead], summary="View versioned timetable with filters (PRD §13)")

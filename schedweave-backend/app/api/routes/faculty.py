@@ -14,10 +14,10 @@ from app.schemas.resources import (
 )
 from app.services.db_helpers import (
     DAY_NAMES,
+    REQUEST_TERM_ID,
     decrypt_row,
     encrypt_row,
     get_active_term_id,
-    get_latest_version_row,
     next_id,
     record_audit_event,
 )
@@ -31,30 +31,61 @@ def list_faculty(
     conn: DbDep,
     cipher: CipherDep,
 ) -> list[FacultyRead]:
+    requested_term_id = REQUEST_TERM_ID.get()
     with conn.cursor() as cur:
-        term_id = get_active_term_id(cur)
-        version_row = get_latest_version_row(cur, term_id)
-        version_id = int(version_row["id"]) if version_row else None
+        cur.execute(
+            """
+            WITH active_term AS (
+                SELECT id
+                FROM terms
+                ORDER BY COALESCE(id = %s, FALSE) DESC, is_active DESC, id ASC
+                LIMIT 1
+            ),
+            latest_ver AS (
+                SELECT sv.id
+                FROM schedule_versions sv
+                JOIN active_term t ON t.id = sv.term_id
+                ORDER BY
+                    CASE
+                        WHEN sv.state = 'Draft' THEN 0
+                        WHEN sv.state = 'InReview' THEN 1
+                        WHEN sv.state = 'Approved' THEN 2
+                        ELSE 3
+                    END,
+                    sv.updated_at DESC,
+                    sv.id DESC
+                LIMIT 1
+            )
+            SELECT t.id AS term_id, lv.id AS version_id
+            FROM active_term t
+            LEFT JOIN latest_ver lv ON TRUE;
+            """,
+            (requested_term_id,),
+        )
+        ctx = cur.fetchone()
+        if ctx is None:
+            raise NotFoundError("No academic terms found in database.")
+        term_id = int(ctx["term_id"])
+        version_id = int(ctx["version_id"]) if ctx.get("version_id") is not None else None
 
-        cur.execute("SELECT id, encrypted_payload FROM departments;")
-        depts = {
-            int(r["id"]): decrypt_row(cipher, "departments", int(r["id"]), r["encrypted_payload"])
-            for r in cur.fetchall()
-        }
-        cur.execute("SELECT id, encrypted_payload FROM courses;")
-        courses = {
-            int(r["id"]): decrypt_row(cipher, "courses", int(r["id"]), r["encrypted_payload"])
-            for r in cur.fetchall()
-        }
+        course_cache: dict[int, dict[str, Any]] = {}
 
-        # Assigned units per faculty from active schedule version (deduplicated per offering so split sessions don't double-count)
+        def _get_course(cid: int, payload: bytes | memoryview | None) -> dict[str, Any]:
+            cached = course_cache.get(cid)
+            if cached is not None:
+                return cached
+            data = decrypt_row(cipher, "courses", cid, payload) if payload is not None else {}
+            course_cache[cid] = data
+            return data
+
         assigned_units_map: dict[int, float] = {}
         if version_id is not None:
             cur.execute(
                 """
-                SELECT DISTINCT se.faculty_id, se.offering_id, o.course_id
+                SELECT DISTINCT se.faculty_id, se.offering_id, o.course_id, c.encrypted_payload AS course_payload
                 FROM schedule_events se
                 LEFT JOIN offerings o ON o.id = se.offering_id
+                LEFT JOIN courses c ON c.id = o.course_id
                 WHERE se.version_id = %s AND se.is_unassigned = FALSE AND se.faculty_id IS NOT NULL;
                 """,
                 (version_id,),
@@ -62,44 +93,69 @@ def list_faculty(
             for ev in cur.fetchall():
                 fid = int(ev["faculty_id"])
                 cid = int(ev["course_id"]) if ev.get("course_id") is not None else None
-                units = float(courses.get(cid, {}).get("units", 3.0)) if cid else 3.0
+                units = (
+                    float(_get_course(cid, ev.get("course_payload")).get("units", 3.0))
+                    if cid is not None
+                    else 3.0
+                )
                 assigned_units_map[fid] = assigned_units_map.get(fid, 0.0) + units
 
-        # Qualifications per faculty
-        cur.execute("SELECT faculty_id, course_id FROM faculty_qualifications ORDER BY course_id ASC;")
-        quals_map: dict[int, list[int]] = {}
-        for q in cur.fetchall():
-            quals_map.setdefault(int(q["faculty_id"]), []).append(int(q["course_id"]))
-
-        # Preferences per faculty for active term
         cur.execute(
-            "SELECT id, faculty_id, encrypted_payload FROM faculty_preferences WHERE term_id = %s;",
-            (term_id,),
+            """
+            SELECT fq.faculty_id, fq.course_id, c.encrypted_payload AS course_payload
+            FROM faculty_qualifications fq
+            JOIN courses c ON c.id = fq.course_id
+            ORDER BY fq.course_id ASC;
+            """
         )
-        prefs_map: dict[int, dict[str, object]] = {}
-        for p in cur.fetchall():
-            prefs_map[int(p["faculty_id"])] = decrypt_row(
-                cipher, "faculty_preferences", int(p["id"]), p["encrypted_payload"]
+        quals_ids_map: dict[int, list[int]] = {}
+        quals_codes_map: dict[int, list[str]] = {}
+        for q in cur.fetchall():
+            fid = int(q["faculty_id"])
+            cid = int(q["course_id"])
+            quals_ids_map.setdefault(fid, []).append(cid)
+            quals_codes_map.setdefault(fid, []).append(
+                str(_get_course(cid, q["course_payload"])["code"])
             )
 
         cur.execute(
             """
-            SELECT id, department_id, employment_status, availability_status, encrypted_payload
-            FROM faculty
-            ORDER BY id ASC;
-            """
+            SELECT
+                f.id, f.department_id, f.employment_status, f.availability_status, f.encrypted_payload,
+                d.encrypted_payload AS dept_payload,
+                fp.id AS pref_id, fp.encrypted_payload AS pref_payload
+            FROM faculty f
+            LEFT JOIN departments d ON d.id = f.department_id
+            LEFT JOIN faculty_preferences fp ON fp.faculty_id = f.id AND fp.term_id = %s
+            ORDER BY f.id ASC;
+            """,
+            (term_id,),
         )
         rows = cur.fetchall()
 
+    dept_cache: dict[int, dict[str, Any]] = {}
     results: list[FacultyRead] = []
     for row in rows:
         fid = int(row["id"])
         data = decrypt_row(cipher, "faculty", fid, row["encrypted_payload"])
-        dept = depts.get(int(row["department_id"]), {})
-        qual_ids = quals_map.get(fid, [])
-        qual_codes = [str(courses[cid]["code"]) for cid in qual_ids if cid in courses]
+        did = int(row["department_id"])
+        dept = dept_cache.get(did)
+        if dept is None:
+            dept = (
+                decrypt_row(cipher, "departments", did, row["dept_payload"])
+                if row.get("dept_payload") is not None
+                else {}
+            )
+            dept_cache[did] = dept
 
-        pref = prefs_map.get(fid, {})
+        qual_ids = quals_ids_map.get(fid, [])
+        qual_codes = quals_codes_map.get(fid, [])
+
+        pref = (
+            decrypt_row(cipher, "faculty_preferences", int(row["pref_id"]), row["pref_payload"])
+            if row.get("pref_id") is not None and row.get("pref_payload") is not None
+            else {}
+        )
         ranked = pref.get("ranked_slot_preferences") or []
         unavail = pref.get("hard_unavailable_slots") or []
         available_keys = [
@@ -131,7 +187,7 @@ def list_faculty(
         results.append(
             FacultyRead(
                 id=fid,
-                department_id=int(row["department_id"]),
+                department_id=did,
                 department_name=str(dept.get("name") or dept.get("code", "")),
                 full_name=str(data["full_name"]),
                 initials=str(data.get("initials", "FA")),
@@ -414,30 +470,41 @@ def list_all_change_requests(
     conn: DbDep,
     cipher: CipherDep,
 ) -> list[dict[str, Any]]:
+    requested_term_id = REQUEST_TERM_ID.get()
     with conn.cursor() as cur:
-        term_id = get_active_term_id(cur)
-        cur.execute("SELECT id, encrypted_payload FROM faculty;")
-        fac_map = {
-            int(r["id"]): decrypt_row(cipher, "faculty", int(r["id"]), r["encrypted_payload"])
-            for r in cur.fetchall()
-        }
         cur.execute(
             """
-            SELECT id, faculty_id, status, encrypted_payload, created_at
-            FROM faculty_change_requests
-            WHERE term_id = %s
-            ORDER BY CASE WHEN status = 'Pending' THEN 0 ELSE 1 END, created_at DESC, id DESC;
+            WITH active_term AS (
+                SELECT id
+                FROM terms
+                ORDER BY COALESCE(id = %s, FALSE) DESC, is_active DESC, id ASC
+                LIMIT 1
+            )
+            SELECT fcr.id, fcr.faculty_id, fcr.status, fcr.encrypted_payload, fcr.created_at,
+                   f.encrypted_payload AS faculty_payload
+            FROM faculty_change_requests fcr
+            JOIN active_term t ON t.id = fcr.term_id
+            LEFT JOIN faculty f ON f.id = fcr.faculty_id
+            ORDER BY CASE WHEN fcr.status = 'Pending' THEN 0 ELSE 1 END, fcr.created_at DESC, fcr.id DESC;
             """,
-            (term_id,),
+            (requested_term_id,),
         )
         rows = cur.fetchall()
 
+    fac_cache: dict[int, dict[str, Any]] = {}
     items: list[dict[str, Any]] = []
     for row in rows:
         rid = int(row["id"])
         fid = int(row["faculty_id"])
         data = decrypt_row(cipher, "faculty_change_requests", rid, row["encrypted_payload"])
-        fac = fac_map.get(fid, {})
+        fac = fac_cache.get(fid)
+        if fac is None:
+            fac = (
+                decrypt_row(cipher, "faculty", fid, row["faculty_payload"])
+                if row.get("faculty_payload") is not None
+                else {}
+            )
+            fac_cache[fid] = fac
         items.append(
             {
                 "id": rid,

@@ -26,9 +26,11 @@ def global_search(
         if not needle:
             return {"query": q, "term_id": term_id, "results": []}
 
-        if "catalog" in allowed:
+        if "catalog" in allowed and len(results) < 25:
             cur.execute("SELECT id, encrypted_payload FROM courses ORDER BY id ASC;")
             for row in cur.fetchall():
+                if len(results) >= 25:
+                    break
                 cid = int(row["id"])
                 data = decrypt_row(cipher, "courses", cid, row["encrypted_payload"])
                 hay = f"{data.get('code', '')} {data.get('title', '')} {data.get('required_room_type', '')}".lower()
@@ -43,44 +45,52 @@ def global_search(
                         }
                     )
 
-            cur.execute("SELECT id, encrypted_payload FROM programs ORDER BY id ASC;")
-            for row in cur.fetchall():
-                pid = int(row["id"])
-                data = decrypt_row(cipher, "programs", pid, row["encrypted_payload"])
-                hay = f"{data.get('code', '')} {data.get('name', '')}".lower()
-                if needle in hay:
-                    results.append(
-                        {
-                            "kind": "Program",
-                            "id": pid,
-                            "title": f"{data.get('code', '')} — {data.get('name', '')}",
-                            "subtitle": str(data.get("degree_level", "Undergraduate")),
-                            "page": "catalog",
-                        }
-                    )
+            if len(results) < 25:
+                cur.execute("SELECT id, encrypted_payload FROM programs ORDER BY id ASC;")
+                for row in cur.fetchall():
+                    if len(results) >= 25:
+                        break
+                    pid = int(row["id"])
+                    data = decrypt_row(cipher, "programs", pid, row["encrypted_payload"])
+                    hay = f"{data.get('code', '')} {data.get('name', '')}".lower()
+                    if needle in hay:
+                        results.append(
+                            {
+                                "kind": "Program",
+                                "id": pid,
+                                "title": f"{data.get('code', '')} — {data.get('name', '')}",
+                                "subtitle": str(data.get("degree_level", "Undergraduate")),
+                                "page": "catalog",
+                            }
+                        )
 
-            cur.execute(
-                "SELECT id, year_level, encrypted_payload FROM sections WHERE term_id = %s ORDER BY id ASC;",
-                (term_id,),
-            )
-            for row in cur.fetchall():
-                sid = int(row["id"])
-                data = decrypt_row(cipher, "sections", sid, row["encrypted_payload"])
-                hay = f"{data.get('name', '')} year {row['year_level']}".lower()
-                if needle in hay:
-                    results.append(
-                        {
-                            "kind": "Section",
-                            "id": sid,
-                            "title": str(data.get("name", "")),
-                            "subtitle": f"Year {row['year_level']} · {data.get('expected_size', 35)} students",
-                            "page": "catalog",
-                        }
-                    )
+            if len(results) < 25:
+                cur.execute(
+                    "SELECT id, year_level, encrypted_payload FROM sections WHERE term_id = %s ORDER BY id ASC;",
+                    (term_id,),
+                )
+                for row in cur.fetchall():
+                    if len(results) >= 25:
+                        break
+                    sid = int(row["id"])
+                    data = decrypt_row(cipher, "sections", sid, row["encrypted_payload"])
+                    hay = f"{data.get('name', '')} year {row['year_level']}".lower()
+                    if needle in hay:
+                        results.append(
+                            {
+                                "kind": "Section",
+                                "id": sid,
+                                "title": str(data.get("name", "")),
+                                "subtitle": f"Year {row['year_level']} · {data.get('expected_size', 35)} students",
+                                "page": "catalog",
+                            }
+                        )
 
-        if "faculty" in allowed:
+        if "faculty" in allowed and len(results) < 25:
             cur.execute("SELECT id, availability_status, encrypted_payload FROM faculty ORDER BY id ASC;")
             for row in cur.fetchall():
+                if len(results) >= 25:
+                    break
                 fid = int(row["id"])
                 data = decrypt_row(cipher, "faculty", fid, row["encrypted_payload"])
                 hay = f"{data.get('full_name', '')} {data.get('employee_code', '')} {data.get('specialization', '')}".lower()
@@ -95,9 +105,11 @@ def global_search(
                         }
                     )
 
-        if "rooms" in allowed:
+        if "rooms" in allowed and len(results) < 25:
             cur.execute("SELECT id, encrypted_payload FROM rooms ORDER BY id ASC;")
             for row in cur.fetchall():
+                if len(results) >= 25:
+                    break
                 rid = int(row["id"])
                 data = decrypt_row(cipher, "rooms", rid, row["encrypted_payload"])
                 hay = f"{data.get('code', '')} {data.get('room_type', '')} {data.get('building', '')}".lower()
@@ -112,9 +124,11 @@ def global_search(
                         }
                     )
 
-        if "terms" in allowed:
+        if "terms" in allowed and len(results) < 25:
             cur.execute("SELECT id, is_active, is_archived, encrypted_payload FROM terms ORDER BY id ASC;")
             for row in cur.fetchall():
+                if len(results) >= 25:
+                    break
                 tid = int(row["id"])
                 data = decrypt_row(cipher, "terms", tid, row["encrypted_payload"])
                 hay = f"{data.get('code', '')} {data.get('label', '')} {data.get('semester', '')}".lower()

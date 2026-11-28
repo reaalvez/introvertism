@@ -5,10 +5,10 @@ from app.core.exceptions import ConflictError, NotFoundError
 from app.schemas.common import MessageResponse
 from app.schemas.resources import RoomClosureCreate, RoomCreate, RoomRead
 from app.services.db_helpers import (
+    REQUEST_TERM_ID,
     decrypt_row,
     encrypt_row,
     get_active_term_id,
-    get_latest_version_row,
     next_id,
     record_audit_event,
 )
@@ -22,45 +22,63 @@ def list_rooms(
     conn: DbDep,
     cipher: CipherDep,
 ) -> list[RoomRead]:
+    requested_term_id = REQUEST_TERM_ID.get()
     with conn.cursor() as cur:
-        term_id = get_active_term_id(cur)
-        version_row = get_latest_version_row(cur, term_id)
-        version_id = int(version_row["id"]) if version_row else None
-
-        usage_slots_map: dict[int, int] = {}
-        if version_id is not None:
-            cur.execute(
-                """
-                SELECT room_id, COALESCE(SUM(duration_slots), 0) AS total_slots
-                FROM schedule_events
-                WHERE version_id = %s AND is_unassigned = FALSE AND room_id IS NOT NULL
-                GROUP BY room_id;
-                """,
-                (version_id,),
-            )
-            for row in cur.fetchall():
-                usage_slots_map[int(row["room_id"])] = int(row["total_slots"])
-
         cur.execute(
             """
-            SELECT room_id, COUNT(*) AS cnt
-            FROM room_unavailability
-            WHERE term_id = %s
-            GROUP BY room_id;
+            WITH active_term AS (
+                SELECT id
+                FROM terms
+                ORDER BY COALESCE(id = %s, FALSE) DESC, is_active DESC, id ASC
+                LIMIT 1
+            ),
+            latest_ver AS (
+                SELECT sv.id
+                FROM schedule_versions sv
+                JOIN active_term t ON t.id = sv.term_id
+                ORDER BY
+                    CASE
+                        WHEN sv.state = 'Draft' THEN 0
+                        WHEN sv.state = 'InReview' THEN 1
+                        WHEN sv.state = 'Approved' THEN 2
+                        ELSE 3
+                    END,
+                    sv.updated_at DESC,
+                    sv.id DESC
+                LIMIT 1
+            ),
+            usage AS (
+                SELECT room_id, COALESCE(SUM(duration_slots), 0) AS total_slots
+                FROM schedule_events
+                WHERE version_id = (SELECT id FROM latest_ver)
+                  AND is_unassigned = FALSE
+                  AND room_id IS NOT NULL
+                GROUP BY room_id
+            ),
+            closures AS (
+                SELECT ru.room_id, COUNT(*) AS cnt
+                FROM room_unavailability ru
+                JOIN active_term t ON t.id = ru.term_id
+                GROUP BY ru.room_id
+            )
+            SELECT r.id, r.is_active, r.encrypted_payload,
+                   COALESCE(u.total_slots, 0) AS used_slots,
+                   COALESCE(c.cnt, 0) AS closure_count
+            FROM rooms r
+            LEFT JOIN usage u ON u.room_id = r.id
+            LEFT JOIN closures c ON c.room_id = r.id
+            ORDER BY r.id ASC;
             """,
-            (term_id,),
+            (requested_term_id,),
         )
-        closures_map = {int(r["room_id"]): int(r["cnt"]) for r in cur.fetchall()}
-
-        cur.execute("SELECT id, is_active, encrypted_payload FROM rooms ORDER BY id ASC;")
         rows = cur.fetchall()
 
     results: list[RoomRead] = []
     for row in rows:
         rid = int(row["id"])
         data = decrypt_row(cipher, "rooms", rid, row["encrypted_payload"])
-        used_slots = usage_slots_map.get(rid, 0)
-        closures = closures_map.get(rid, 0)
+        used_slots = int(row["used_slots"])
+        closures = int(row["closure_count"])
         # Normalize weekly utilization against a 10-slot reference window (reflecting pilot density clearly)
         util_pct = min(98, round((used_slots / 8.0) * 100)) if used_slots > 0 else 0
         demand_status = (

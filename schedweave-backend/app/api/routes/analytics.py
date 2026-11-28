@@ -4,32 +4,16 @@ from typing import Any
 from fastapi import APIRouter
 
 from app.api.deps import CipherDep, CurrentPrincipalDep, DbDep
+from app.core.exceptions import NotFoundError
 from app.services.db_helpers import (
     DAY_NAMES,
+    REQUEST_TERM_ID,
     TIME_SLOTS,
     decrypt_row,
-    get_active_term_id,
-    get_latest_version_row,
     slot_from_time,
 )
 
 router = APIRouter(prefix="/analytics", tags=["Analytics & Visualizations"])
-
-
-def _resolve_version(cur: Any, term_id: int, version_id: int | None) -> dict[str, Any] | None:
-    if version_id is not None:
-        cur.execute(
-            """
-            SELECT id, term_id, solver_run_id, state, revision, is_hard_validated, encrypted_payload
-            FROM schedule_versions
-            WHERE id = %s;
-            """,
-            (version_id,),
-        )
-        row = cur.fetchone()
-        if row:
-            return row
-    return get_latest_version_row(cur, term_id)
 
 
 def _compute_faculty_loads(
@@ -37,11 +21,6 @@ def _compute_faculty_loads(
     cipher: CipherDep,
     version_id: int | None,
 ) -> list[dict[str, Any]]:
-    cur.execute("SELECT id, encrypted_payload FROM courses;")
-    courses = {
-        int(r["id"]): decrypt_row(cipher, "courses", int(r["id"]), r["encrypted_payload"])
-        for r in cur.fetchall()
-    }
     cur.execute("SELECT id, encrypted_payload FROM faculty ORDER BY id ASC;")
     faculty_rows = cur.fetchall()
 
@@ -49,18 +28,33 @@ def _compute_faculty_loads(
     if version_id is not None:
         cur.execute(
             """
-            SELECT DISTINCT se.faculty_id, se.offering_id, o.course_id
-            FROM schedule_events se
-            LEFT JOIN offerings o ON o.id = se.offering_id
-            WHERE se.version_id = %s AND se.is_unassigned = FALSE AND se.faculty_id IS NOT NULL;
+            SELECT agg.faculty_id, agg.course_id, agg.cnt, c.encrypted_payload AS course_payload
+            FROM (
+                SELECT faculty_id, course_id, COUNT(*) AS cnt
+                FROM (
+                    SELECT DISTINCT se.faculty_id, se.offering_id, o.course_id
+                    FROM schedule_events se
+                    LEFT JOIN offerings o ON o.id = se.offering_id
+                    WHERE se.version_id = %s AND se.is_unassigned = FALSE AND se.faculty_id IS NOT NULL
+                ) d
+                GROUP BY faculty_id, course_id
+            ) agg
+            LEFT JOIN courses c ON c.id = agg.course_id;
             """,
             (version_id,),
         )
+        course_units_cache: dict[int, float] = {}
         for ev in cur.fetchall():
             fid = int(ev["faculty_id"])
             cid = int(ev["course_id"]) if ev.get("course_id") is not None else None
-            units = float(courses.get(cid, {}).get("units", 3.0)) if cid else 3.0
-            loads[fid] = loads.get(fid, 0.0) + units
+            if cid is not None and ev.get("course_payload") is not None:
+                units = course_units_cache.get(cid)
+                if units is None:
+                    units = float(decrypt_row(cipher, "courses", cid, ev["course_payload"]).get("units", 3.0))
+                    course_units_cache[cid] = units
+            else:
+                units = 3.0
+            loads[fid] = loads.get(fid, 0.0) + units * int(ev["cnt"])
 
     items: list[dict[str, Any]] = []
     for row in faculty_rows:
@@ -85,10 +79,66 @@ def get_analytics_summary(
     cipher: CipherDep,
     version_id: int | None = None,
 ) -> dict[str, Any]:
+    requested_term_id = REQUEST_TERM_ID.get()
     with conn.cursor() as cur:
-        term_id = get_active_term_id(cur)
-        ver = _resolve_version(cur, term_id, version_id)
-        vid = int(ver["id"]) if ver else None
+        cur.execute(
+            """
+            WITH active_term AS (
+                SELECT id
+                FROM terms
+                ORDER BY COALESCE(id = %s, FALSE) DESC, is_active DESC, id ASC
+                LIMIT 1
+            ),
+            chosen_ver AS (
+                SELECT sv.id, sv.term_id, sv.solver_run_id, sv.state, sv.revision
+                FROM schedule_versions sv
+                JOIN active_term t ON t.id = sv.term_id OR sv.id = %s
+                ORDER BY
+                    COALESCE(sv.id = %s, FALSE) DESC,
+                    CASE
+                        WHEN sv.state = 'Draft' THEN 0
+                        WHEN sv.state = 'InReview' THEN 1
+                        WHEN sv.state = 'Approved' THEN 2
+                        ELSE 3
+                    END,
+                    sv.updated_at DESC,
+                    sv.id DESC
+                LIMIT 1
+            ),
+            ev_agg AS (
+                SELECT
+                    COUNT(*) FILTER (WHERE is_unassigned = FALSE) AS placed,
+                    COUNT(*) FILTER (WHERE is_unassigned = TRUE) AS unassigned,
+                    COUNT(*) FILTER (WHERE is_unassigned = FALSE AND COALESCE(day_index, 0) = 0) AS d0,
+                    COUNT(*) FILTER (WHERE is_unassigned = FALSE AND COALESCE(day_index, 0) = 1) AS d1,
+                    COUNT(*) FILTER (WHERE is_unassigned = FALSE AND COALESCE(day_index, 0) = 2) AS d2,
+                    COUNT(*) FILTER (WHERE is_unassigned = FALSE AND COALESCE(day_index, 0) = 3) AS d3,
+                    COUNT(*) FILTER (WHERE is_unassigned = FALSE AND COALESCE(day_index, 0) = 4) AS d4
+                FROM schedule_events
+                WHERE version_id = (SELECT id FROM chosen_ver)
+            )
+            SELECT
+                t.id AS term_id,
+                v.id AS version_id,
+                v.solver_run_id,
+                sr.run_code,
+                sr.encrypted_payload AS run_payload,
+                (SELECT COUNT(*) FROM offerings o WHERE o.term_id = t.id) AS total_offerings,
+                (SELECT COUNT(*) FROM rooms WHERE is_active = TRUE) AS active_rooms,
+                ea.placed, ea.unassigned, ea.d0, ea.d1, ea.d2, ea.d3, ea.d4
+            FROM active_term t
+            LEFT JOIN chosen_ver v ON TRUE
+            LEFT JOIN solver_runs sr ON sr.id = v.solver_run_id
+            CROSS JOIN ev_agg ea;
+            """,
+            (requested_term_id, version_id, version_id),
+        )
+        ctx = cur.fetchone()
+        if ctx is None:
+            raise NotFoundError("No academic terms found in database.")
+
+        term_id = int(ctx["term_id"])
+        vid = int(ctx["version_id"]) if ctx.get("version_id") is not None else None
 
         cur.execute(
             """
@@ -109,28 +159,17 @@ def get_analytics_summary(
             for r in cur.fetchall()
         ]
 
-        cur.execute("SELECT COUNT(*) AS cnt FROM offerings WHERE term_id = %s;", (term_id,))
-        total_offerings = int(cur.fetchone()["cnt"])
-
-        placed = 0
-        unassigned = 0
-        day_counts: dict[int, int] = {d: 0 for d in range(5)}
-        if vid is not None:
-            cur.execute(
-                "SELECT day_index, is_unassigned FROM schedule_events WHERE version_id = %s;",
-                (vid,),
-            )
-            for ev in cur.fetchall():
-                if ev["is_unassigned"]:
-                    unassigned += 1
-                else:
-                    placed += 1
-                    d = int(ev["day_index"] or 0)
-                    if d in day_counts:
-                        day_counts[d] += 1
-
-        cur.execute("SELECT COUNT(*) AS cnt FROM rooms WHERE is_active = TRUE;")
-        active_rooms = max(1, int(cur.fetchone()["cnt"]))
+        total_offerings = int(ctx["total_offerings"])
+        placed = int(ctx["placed"])
+        unassigned = int(ctx["unassigned"])
+        day_counts: dict[int, int] = {
+            0: int(ctx["d0"]),
+            1: int(ctx["d1"]),
+            2: int(ctx["d2"]),
+            3: int(ctx["d3"]),
+            4: int(ctx["d4"]),
+        }
+        active_rooms = max(1, int(ctx["active_rooms"]))
 
         faculty_loads = _compute_faculty_loads(cur, cipher, vid)
         unit_vals = [f["units"] for f in faculty_loads] or [0.0]
@@ -139,15 +178,12 @@ def get_analytics_summary(
 
         soft_penalty = 0.0
         run_code = "—"
-        if ver and ver.get("solver_run_id"):
-            rid = int(ver["solver_run_id"])
-            cur.execute("SELECT id, run_code, encrypted_payload FROM solver_runs WHERE id = %s;", (rid,))
-            run_row = cur.fetchone()
-            if run_row:
-                run_code = str(run_row["run_code"])
-                rdata = decrypt_row(cipher, "solver_runs", rid, run_row["encrypted_payload"])
-                comp = rdata.get("objective_components") or {}
-                soft_penalty = float(comp.get("total_weighted_penalty", comp.get("total_soft_penalty", 0.0)))
+        if ctx.get("solver_run_id") is not None and ctx.get("run_payload") is not None:
+            rid = int(ctx["solver_run_id"])
+            run_code = str(ctx["run_code"])
+            rdata = decrypt_row(cipher, "solver_runs", rid, ctx["run_payload"])
+            comp = rdata.get("objective_components") or {}
+            soft_penalty = float(comp.get("total_weighted_penalty", comp.get("total_soft_penalty", 0.0)))
 
     denom = max(total_offerings, placed + unassigned, 1)
     coverage_pct = round((placed / denom) * 100.0, 1)
@@ -180,10 +216,35 @@ def get_workload_analytics(
     cipher: CipherDep,
     version_id: int | None = None,
 ) -> dict[str, Any]:
+    requested_term_id = REQUEST_TERM_ID.get()
     with conn.cursor() as cur:
-        term_id = get_active_term_id(cur)
-        ver = _resolve_version(cur, term_id, version_id)
-        vid = int(ver["id"]) if ver else None
+        cur.execute(
+            """
+            WITH active_term AS (
+                SELECT id
+                FROM terms
+                ORDER BY COALESCE(id = %s, FALSE) DESC, is_active DESC, id ASC
+                LIMIT 1
+            )
+            SELECT sv.id AS version_id
+            FROM schedule_versions sv
+            JOIN active_term t ON t.id = sv.term_id OR sv.id = %s
+            ORDER BY
+                COALESCE(sv.id = %s, FALSE) DESC,
+                CASE
+                    WHEN sv.state = 'Draft' THEN 0
+                    WHEN sv.state = 'InReview' THEN 1
+                    WHEN sv.state = 'Approved' THEN 2
+                    ELSE 3
+                END,
+                sv.updated_at DESC,
+                sv.id DESC
+            LIMIT 1;
+            """,
+            (requested_term_id, version_id, version_id),
+        )
+        row = cur.fetchone()
+        vid = int(row["version_id"]) if row else None
         faculty_loads = _compute_faculty_loads(cur, cipher, vid)
 
     vals = [f["units"] for f in faculty_loads] or [0.0]
@@ -212,27 +273,59 @@ def get_room_utilization(
     cipher: CipherDep,
     version_id: int | None = None,
 ) -> dict[str, Any]:
+    requested_term_id = REQUEST_TERM_ID.get()
     with conn.cursor() as cur:
-        term_id = get_active_term_id(cur)
-        ver = _resolve_version(cur, term_id, version_id)
-        vid = int(ver["id"]) if ver else None
-
-        cur.execute("SELECT COUNT(*) AS cnt FROM rooms WHERE is_active = TRUE;")
-        active_rooms = max(1, int(cur.fetchone()["cnt"]))
-
-        occupied: dict[tuple[int, int], int] = {}
-        if vid is not None:
-            cur.execute(
-                """
-                SELECT day_index, start_slot
+        cur.execute(
+            """
+            WITH active_term AS (
+                SELECT id
+                FROM terms
+                ORDER BY COALESCE(id = %s, FALSE) DESC, is_active DESC, id ASC
+                LIMIT 1
+            ),
+            chosen_ver AS (
+                SELECT sv.id
+                FROM schedule_versions sv
+                JOIN active_term t ON t.id = sv.term_id OR sv.id = %s
+                ORDER BY
+                    COALESCE(sv.id = %s, FALSE) DESC,
+                    CASE
+                        WHEN sv.state = 'Draft' THEN 0
+                        WHEN sv.state = 'InReview' THEN 1
+                        WHEN sv.state = 'Approved' THEN 2
+                        ELSE 3
+                    END,
+                    sv.updated_at DESC,
+                    sv.id DESC
+                LIMIT 1
+            ),
+            occ AS (
+                SELECT day_index, COALESCE(start_slot, 0) AS start_slot, COUNT(*) AS cnt
                 FROM schedule_events
-                WHERE version_id = %s AND is_unassigned = FALSE AND day_index IS NOT NULL;
-                """,
-                (vid,),
+                WHERE version_id = (SELECT id FROM chosen_ver)
+                  AND is_unassigned = FALSE
+                  AND day_index IS NOT NULL
+                GROUP BY day_index, COALESCE(start_slot, 0)
             )
-            for row in cur.fetchall():
-                key = (int(row["day_index"]), int(row["start_slot"] or 0))
-                occupied[key] = occupied.get(key, 0) + 1
+            SELECT
+                (SELECT id FROM chosen_ver) AS version_id,
+                (SELECT COUNT(*) FROM rooms WHERE is_active = TRUE) AS active_rooms,
+                o.day_index,
+                o.start_slot,
+                o.cnt
+            FROM occ o
+            RIGHT JOIN (SELECT 1) dummy ON TRUE;
+            """,
+            (requested_term_id, version_id, version_id),
+        )
+        rows = cur.fetchall()
+
+    vid = int(rows[0]["version_id"]) if rows and rows[0].get("version_id") is not None else None
+    active_rooms = max(1, int(rows[0]["active_rooms"])) if rows else 1
+    occupied: dict[tuple[int, int], int] = {}
+    for row in rows:
+        if row.get("day_index") is not None:
+            occupied[(int(row["day_index"]), int(row["start_slot"]))] = int(row["cnt"])
 
     slots_subset = list(TIME_SLOTS[:6])
     grid: list[dict[str, Any]] = []
@@ -260,43 +353,80 @@ def get_conflict_heatmap(
     cipher: CipherDep,
     version_id: int | None = None,
 ) -> dict[str, Any]:
+    requested_term_id = REQUEST_TERM_ID.get()
     with conn.cursor() as cur:
-        term_id = get_active_term_id(cur)
-        ver = _resolve_version(cur, term_id, version_id)
-        run_id = int(ver["solver_run_id"]) if ver and ver.get("solver_run_id") else None
-        if run_id is None:
-            cur.execute(
-                "SELECT id FROM solver_runs WHERE term_id = %s ORDER BY created_at DESC, id DESC LIMIT 1;",
-                (term_id,),
-            )
-            r = cur.fetchone()
-            run_id = int(r["id"]) if r else None
-
-        trace: list[dict[str, Any]] = []
-        run_code = "—"
-        if run_id is not None:
-            cur.execute("SELECT run_code FROM solver_runs WHERE id = %s;", (run_id,))
-            rr = cur.fetchone()
-            run_code = str(rr["run_code"]) if rr else "—"
-            cur.execute(
-                """
-                SELECT id, iteration, elapsed_seconds, encrypted_payload
-                FROM run_metrics
-                WHERE solver_run_id = %s
-                ORDER BY iteration ASC, id ASC;
-                """,
-                (run_id,),
-            )
-            for m in cur.fetchall():
-                mdata = decrypt_row(cipher, "run_metrics", int(m["id"]), m["encrypted_payload"])
-                trace.append(
-                    {
-                        "iteration": int(m["iteration"]),
-                        "elapsed_seconds": float(m["elapsed_seconds"]),
-                        "best_obj": float(mdata.get("best_obj", 0.0)),
-                        "operator": str(mdata.get("operator", "")),
-                    }
+        cur.execute(
+            """
+            WITH active_term AS (
+                SELECT id
+                FROM terms
+                ORDER BY COALESCE(id = %s, FALSE) DESC, is_active DESC, id ASC
+                LIMIT 1
+            ),
+            chosen_ver AS (
+                SELECT sv.solver_run_id
+                FROM schedule_versions sv
+                JOIN active_term t ON t.id = sv.term_id OR sv.id = %s
+                ORDER BY
+                    COALESCE(sv.id = %s, FALSE) DESC,
+                    CASE
+                        WHEN sv.state = 'Draft' THEN 0
+                        WHEN sv.state = 'InReview' THEN 1
+                        WHEN sv.state = 'Approved' THEN 2
+                        ELSE 3
+                    END,
+                    sv.updated_at DESC,
+                    sv.id DESC
+                LIMIT 1
+            ),
+            target_run AS (
+                SELECT sr.id, sr.run_code
+                FROM solver_runs sr
+                WHERE sr.id = COALESCE(
+                    (SELECT solver_run_id FROM chosen_ver),
+                    (
+                        SELECT sr2.id
+                        FROM solver_runs sr2
+                        JOIN active_term t ON t.id = sr2.term_id
+                        ORDER BY sr2.created_at DESC, sr2.id DESC
+                        LIMIT 1
+                    )
                 )
+                LIMIT 1
+            )
+            SELECT
+                tr.id AS run_id,
+                tr.run_code,
+                rm.id AS metric_id,
+                rm.iteration,
+                rm.elapsed_seconds,
+                rm.encrypted_payload
+            FROM target_run tr
+            LEFT JOIN run_metrics rm ON rm.solver_run_id = tr.id
+            ORDER BY rm.iteration ASC NULLS LAST, rm.id ASC NULLS LAST;
+            """,
+            (requested_term_id, version_id, version_id),
+        )
+        rows = cur.fetchall()
+
+    if not rows:
+        return {"run_id": None, "run_code": "—", "objective_trace": []}
+
+    run_id = int(rows[0]["run_id"])
+    run_code = str(rows[0]["run_code"])
+    trace: list[dict[str, Any]] = []
+    for m in rows:
+        if m.get("metric_id") is None:
+            continue
+        mdata = decrypt_row(cipher, "run_metrics", int(m["metric_id"]), m["encrypted_payload"])
+        trace.append(
+            {
+                "iteration": int(m["iteration"]),
+                "elapsed_seconds": float(m["elapsed_seconds"]),
+                "best_obj": float(mdata.get("best_obj", 0.0)),
+                "operator": str(mdata.get("operator", "")),
+            }
+        )
 
     return {
         "run_id": run_id,

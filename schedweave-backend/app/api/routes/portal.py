@@ -1,4 +1,3 @@
-from statistics import mean
 from typing import Any
 
 from fastapi import APIRouter
@@ -9,10 +8,10 @@ from app.schemas.common import MessageResponse
 from app.schemas.resources import FacultyChangeRequestCreate, FacultyPreferenceUpdate
 from app.services.db_helpers import (
     DAY_NAMES,
+    REQUEST_TERM_ID,
     decrypt_row,
     encrypt_row,
     get_active_term_row,
-    get_latest_version_row,
     next_id,
     record_audit_event,
 )
@@ -45,92 +44,143 @@ def get_my_schedule(
     conn: DbDep,
     cipher: CipherDep,
 ) -> dict[str, Any]:
+    if principal.faculty_id is None:
+        raise NotFoundError(
+            "No faculty profile is linked to your account. Ask an administrator to link a faculty record to your user account."
+        )
+    fac_id = principal.faculty_id
+    requested_term_id = REQUEST_TERM_ID.get()
+
     with conn.cursor() as cur:
-        term_row = get_active_term_row(cur)
-        term_id = int(term_row["id"])
-        term_data = decrypt_row(cipher, "terms", term_id, term_row["encrypted_payload"])
-
-        fac_row = _resolve_faculty_row(cur, principal)
-        fac_id = int(fac_row["id"])
-        fac_data = decrypt_row(cipher, "faculty", fac_id, fac_row["encrypted_payload"])
-
-        cur.execute("SELECT encrypted_payload FROM departments WHERE id = %s;", (fac_row["department_id"],))
-        dept_row = cur.fetchone()
-        dept_name = (
-            str(decrypt_row(cipher, "departments", int(fac_row["department_id"]), dept_row["encrypted_payload"]).get("name", ""))
-            if dept_row
-            else ""
-        )
-
-        ver = get_latest_version_row(cur, term_id, state="Published") or get_latest_version_row(cur, term_id)
-        ver_id = int(ver["id"]) if ver else None
-        ver_badge = f"{ver['state']} v{ver['revision']}" if ver else "Draft"
-
-        cur.execute("SELECT id, encrypted_payload FROM courses;")
-        courses = {
-            int(r["id"]): decrypt_row(cipher, "courses", int(r["id"]), r["encrypted_payload"])
-            for r in cur.fetchall()
-        }
-
-        events: list[dict[str, Any]] = []
-        assigned_units = 0.0
-        if ver_id is not None:
-            cur.execute(
-                """
-                SELECT se.id, se.day_index, se.is_pinned, se.encrypted_payload, o.course_id
-                FROM schedule_events se
-                LEFT JOIN offerings o ON o.id = se.offering_id
-                WHERE se.version_id = %s AND se.faculty_id = %s AND se.is_unassigned = FALSE
-                ORDER BY se.day_index ASC, se.start_slot ASC;
-                """,
-                (ver_id, fac_id),
-            )
-            for row in cur.fetchall():
-                ev_id = int(row["id"])
-                edata = decrypt_row(cipher, "schedule_events", ev_id, row["encrypted_payload"])
-                cid = int(row["course_id"]) if row.get("course_id") is not None else None
-                assigned_units += float(courses.get(cid, {}).get("units", 3.0)) if cid else 3.0
-                d_idx = int(row["day_index"] or 0)
-                events.append(
-                    {
-                        "id": ev_id,
-                        "code": str(edata.get("course_code", "")),
-                        "title": str(edata.get("title", "")),
-                        "section": str(edata.get("section", "")),
-                        "room": str(edata.get("room_code", "TBA")),
-                        "day": DAY_NAMES[d_idx % 7],
-                        "day_index": d_idx,
-                        "time": str(edata.get("start_time", "08:00")),
-                        "end_time": str(edata.get("end_time", "")),
-                        "color": str(edata.get("color", "blue")),
-                        "status": "Confirmed" if ver and ver["state"] == "Published" else "Scheduled",
-                    }
-                )
-
-        # Fetch saved preferences to compute satisfaction score & summary
         cur.execute(
-            "SELECT id, submission_status, encrypted_payload FROM faculty_preferences WHERE term_id = %s AND faculty_id = %s;",
-            (term_id, fac_id),
+            """
+            WITH active_term AS (
+                SELECT id, encrypted_payload
+                FROM terms
+                ORDER BY COALESCE(id = %s, FALSE) DESC, is_active DESC, id ASC
+                LIMIT 1
+            ),
+            chosen_ver AS (
+                SELECT sv.id, sv.state, sv.revision
+                FROM schedule_versions sv
+                JOIN active_term t ON t.id = sv.term_id
+                ORDER BY
+                    CASE
+                        WHEN sv.state = 'Published' THEN 0
+                        WHEN sv.state = 'Draft' THEN 1
+                        WHEN sv.state = 'InReview' THEN 2
+                        WHEN sv.state = 'Approved' THEN 3
+                        ELSE 4
+                    END,
+                    sv.updated_at DESC,
+                    sv.id DESC
+                LIMIT 1
+            )
+            SELECT
+                t.id AS term_id,
+                t.encrypted_payload AS term_payload,
+                f.id AS faculty_id,
+                f.department_id,
+                f.employment_status,
+                f.encrypted_payload AS faculty_payload,
+                d.encrypted_payload AS dept_payload,
+                v.id AS version_id,
+                v.state AS version_state,
+                v.revision AS version_revision,
+                fp.id AS pref_id,
+                fp.encrypted_payload AS pref_payload,
+                se.id AS event_id,
+                se.day_index AS event_day_index,
+                se.encrypted_payload AS event_payload,
+                o.course_id AS event_course_id,
+                c.encrypted_payload AS event_course_payload
+            FROM active_term t
+            LEFT JOIN faculty f ON f.id = %s
+            LEFT JOIN departments d ON d.id = f.department_id
+            LEFT JOIN chosen_ver v ON TRUE
+            LEFT JOIN faculty_preferences fp ON fp.term_id = t.id AND fp.faculty_id = f.id
+            LEFT JOIN schedule_events se
+                ON se.version_id = v.id AND se.faculty_id = f.id AND se.is_unassigned = FALSE
+            LEFT JOIN offerings o ON o.id = se.offering_id
+            LEFT JOIN courses c ON c.id = o.course_id
+            ORDER BY se.day_index ASC NULLS LAST, se.start_slot ASC NULLS LAST;
+            """,
+            (requested_term_id, fac_id),
         )
-        pref_row = cur.fetchone()
-        pref_summary: list[str] = []
-        pref_score = 100
-        if pref_row:
-            pdata = decrypt_row(cipher, "faculty_preferences", int(pref_row["id"]), pref_row["encrypted_payload"])
-            unavail = {(int(s["day_index"]), str(s["start_time"])) for s in (pdata.get("hard_unavailable_slots") or []) if isinstance(s, dict)}
-            ranked = {(int(s["day_index"]), str(s["start_time"])) for s in (pdata.get("ranked_slot_preferences") or []) if isinstance(s, dict)}
-            if events:
-                violated = sum(1 for e in events if (e["day_index"], e["time"]) in unavail)
-                preferred_hits = sum(1 for e in events if (e["day_index"], e["time"]) in ranked)
-                pref_score = max(0, min(100, round(75 + (preferred_hits / len(events)) * 25 - violated * 25)))
-            if unavail:
-                pref_summary.append(f"{len(unavail)} hard-unavailable slot(s) protected")
-            if pdata.get("comments"):
-                pref_summary.append(str(pdata["comments"]))
-            if pdata.get("preferred_courses"):
-                pref_summary.append(f"Preferred courses: {', '.join(str(c) for c in pdata['preferred_courses'])}")
-        if not pref_summary:
-            pref_summary = ["No hard unavailability violations", "All assigned sections within campus hours"]
+        rows = cur.fetchall()
+
+    if not rows:
+        raise NotFoundError("No academic terms found in database.")
+    ctx_row = rows[0]
+    if ctx_row.get("faculty_id") is None:
+        raise NotFoundError("Linked faculty profile could not be found.")
+
+    term_id = int(ctx_row["term_id"])
+    term_data = decrypt_row(cipher, "terms", term_id, ctx_row["term_payload"])
+    fac_data = decrypt_row(cipher, "faculty", fac_id, ctx_row["faculty_payload"])
+    dept_name = (
+        str(decrypt_row(cipher, "departments", int(ctx_row["department_id"]), ctx_row["dept_payload"]).get("name", ""))
+        if ctx_row.get("dept_payload") is not None
+        else ""
+    )
+
+    ver_id = int(ctx_row["version_id"]) if ctx_row.get("version_id") is not None else None
+    ver_state = str(ctx_row["version_state"]) if ver_id is not None else None
+    ver_badge = f"{ver_state} v{ctx_row['version_revision']}" if ver_id is not None else "Draft"
+
+    events: list[dict[str, Any]] = []
+    assigned_units = 0.0
+    course_units_cache: dict[int, float] = {}
+    ev_status = "Confirmed" if ver_state == "Published" else "Scheduled"
+    for row in rows:
+        if row.get("event_id") is None:
+            continue
+        ev_id = int(row["event_id"])
+        edata = decrypt_row(cipher, "schedule_events", ev_id, row["event_payload"])
+        cid = int(row["event_course_id"]) if row.get("event_course_id") is not None else None
+        if cid is not None and row.get("event_course_payload") is not None:
+            units = course_units_cache.get(cid)
+            if units is None:
+                units = float(decrypt_row(cipher, "courses", cid, row["event_course_payload"]).get("units", 3.0))
+                course_units_cache[cid] = units
+            assigned_units += units
+        else:
+            assigned_units += 3.0
+        d_idx = int(row["event_day_index"] or 0)
+        events.append(
+            {
+                "id": ev_id,
+                "code": str(edata.get("course_code", "")),
+                "title": str(edata.get("title", "")),
+                "section": str(edata.get("section", "")),
+                "room": str(edata.get("room_code", "TBA")),
+                "day": DAY_NAMES[d_idx % 7],
+                "day_index": d_idx,
+                "time": str(edata.get("start_time", "08:00")),
+                "end_time": str(edata.get("end_time", "")),
+                "color": str(edata.get("color", "blue")),
+                "status": ev_status,
+            }
+        )
+
+    pref_summary: list[str] = []
+    pref_score = 100
+    if ctx_row.get("pref_id") is not None and ctx_row.get("pref_payload") is not None:
+        pdata = decrypt_row(cipher, "faculty_preferences", int(ctx_row["pref_id"]), ctx_row["pref_payload"])
+        unavail = {(int(s["day_index"]), str(s["start_time"])) for s in (pdata.get("hard_unavailable_slots") or []) if isinstance(s, dict)}
+        ranked = {(int(s["day_index"]), str(s["start_time"])) for s in (pdata.get("ranked_slot_preferences") or []) if isinstance(s, dict)}
+        if events:
+            violated = sum(1 for e in events if (e["day_index"], e["time"]) in unavail)
+            preferred_hits = sum(1 for e in events if (e["day_index"], e["time"]) in ranked)
+            pref_score = max(0, min(100, round(75 + (preferred_hits / len(events)) * 25 - violated * 25)))
+        if unavail:
+            pref_summary.append(f"{len(unavail)} hard-unavailable slot(s) protected")
+        if pdata.get("comments"):
+            pref_summary.append(str(pdata["comments"]))
+        if pdata.get("preferred_courses"):
+            pref_summary.append(f"Preferred courses: {', '.join(str(c) for c in pdata['preferred_courses'])}")
+    if not pref_summary:
+        pref_summary = ["No hard unavailability violations", "All assigned sections within campus hours"]
 
     return {
         "term_id": term_id,
@@ -143,7 +193,7 @@ def get_my_schedule(
             "full_name": str(fac_data["full_name"]),
             "initials": str(fac_data.get("initials", "FA")),
             "department": dept_name,
-            "employment_status": str(fac_row["employment_status"]),
+            "employment_status": str(ctx_row["employment_status"]),
             "assigned_units": round(assigned_units, 1),
             "max_units": float(fac_data.get("max_units", 18.0)),
         },
@@ -159,39 +209,91 @@ def get_my_workload(
     conn: DbDep,
     cipher: CipherDep,
 ) -> dict[str, Any]:
-    with conn.cursor() as cur:
-        term_id = int(get_active_term_row(cur)["id"])
-        fac_row = _resolve_faculty_row(cur, principal)
-        fac_id = int(fac_row["id"])
-        fac_data = decrypt_row(cipher, "faculty", fac_id, fac_row["encrypted_payload"])
-        ver = get_latest_version_row(cur, term_id, state="Published") or get_latest_version_row(cur, term_id)
-        ver_id = int(ver["id"]) if ver else None
+    if principal.faculty_id is None:
+        raise NotFoundError(
+            "No faculty profile is linked to your account. Ask an administrator to link a faculty record to your user account."
+        )
+    fac_id = principal.faculty_id
+    requested_term_id = REQUEST_TERM_ID.get()
 
-        cur.execute("SELECT id, encrypted_payload FROM courses;")
-        courses = {
-            int(r["id"]): decrypt_row(cipher, "courses", int(r["id"]), r["encrypted_payload"])
-            for r in cur.fetchall()
-        }
-        cur.execute("SELECT id FROM faculty;")
-        all_fids = [int(r["id"]) for r in cur.fetchall()]
-        loads = {fid: 0.0 for fid in all_fids}
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            WITH active_term AS (
+                SELECT id
+                FROM terms
+                ORDER BY COALESCE(id = %s, FALSE) DESC, is_active DESC, id ASC
+                LIMIT 1
+            ),
+            chosen_ver AS (
+                SELECT sv.id
+                FROM schedule_versions sv
+                JOIN active_term t ON t.id = sv.term_id
+                ORDER BY
+                    CASE
+                        WHEN sv.state = 'Published' THEN 0
+                        WHEN sv.state = 'Draft' THEN 1
+                        WHEN sv.state = 'InReview' THEN 2
+                        WHEN sv.state = 'Approved' THEN 3
+                        ELSE 4
+                    END,
+                    sv.updated_at DESC,
+                    sv.id DESC
+                LIMIT 1
+            )
+            SELECT
+                t.id AS term_id,
+                f.id AS faculty_id,
+                f.encrypted_payload AS faculty_payload,
+                v.id AS version_id,
+                (SELECT COUNT(*) FROM faculty) AS total_faculty
+            FROM active_term t
+            LEFT JOIN faculty f ON f.id = %s
+            LEFT JOIN chosen_ver v ON TRUE;
+            """,
+            (requested_term_id, fac_id),
+        )
+        ctx_row = cur.fetchone()
+        if ctx_row is None:
+            raise NotFoundError("No academic terms found in database.")
+        if ctx_row.get("faculty_id") is None:
+            raise NotFoundError("Linked faculty profile could not be found.")
+
+        fac_data = decrypt_row(cipher, "faculty", fac_id, ctx_row["faculty_payload"])
+        ver_id = int(ctx_row["version_id"]) if ctx_row.get("version_id") is not None else None
+        total_faculty = int(ctx_row["total_faculty"])
+
+        my_units = 0.0
+        total_units = 0.0
         if ver_id is not None:
             cur.execute(
                 """
-                SELECT se.faculty_id, o.course_id
-                FROM schedule_events se
-                LEFT JOIN offerings o ON o.id = se.offering_id
-                WHERE se.version_id = %s AND se.is_unassigned = FALSE AND se.faculty_id IS NOT NULL;
+                SELECT agg.course_id, c.encrypted_payload AS course_payload,
+                       agg.my_cnt, agg.total_cnt
+                FROM (
+                    SELECT o.course_id,
+                           COUNT(*) FILTER (WHERE se.faculty_id = %s) AS my_cnt,
+                           COUNT(*) AS total_cnt
+                    FROM schedule_events se
+                    LEFT JOIN offerings o ON o.id = se.offering_id
+                    WHERE se.version_id = %s AND se.is_unassigned = FALSE AND se.faculty_id IS NOT NULL
+                    GROUP BY o.course_id
+                ) agg
+                LEFT JOIN courses c ON c.id = agg.course_id;
                 """,
-                (ver_id,),
+                (fac_id, ver_id),
             )
-            for ev in cur.fetchall():
-                fid = int(ev["faculty_id"])
-                cid = int(ev["course_id"]) if ev.get("course_id") is not None else None
-                loads[fid] = loads.get(fid, 0.0) + (float(courses.get(cid, {}).get("units", 3.0)) if cid else 3.0)
+            for row in cur.fetchall():
+                cid = row.get("course_id")
+                if cid is not None and row.get("course_payload") is not None:
+                    units = float(decrypt_row(cipher, "courses", int(cid), row["course_payload"]).get("units", 3.0))
+                else:
+                    units = 3.0
+                my_units += int(row["my_cnt"]) * units
+                total_units += int(row["total_cnt"]) * units
 
-    my_load = round(loads.get(fac_id, 0.0), 1)
-    cohort_avg = round(mean(loads.values()), 1) if loads else 0.0
+    my_load = round(my_units, 1)
+    cohort_avg = round(total_units / total_faculty, 1) if total_faculty > 0 else 0.0
     return {
         "faculty_id": fac_id,
         "assigned_units": my_load,
@@ -207,21 +309,44 @@ def get_my_preferences(
     conn: DbDep,
     cipher: CipherDep,
 ) -> dict[str, Any]:
+    if principal.faculty_id is None:
+        raise NotFoundError(
+            "No faculty profile is linked to your account. Ask an administrator to link a faculty record to your user account."
+        )
+    fac_id = principal.faculty_id
+    requested_term_id = REQUEST_TERM_ID.get()
+
     with conn.cursor() as cur:
-        term_id = int(get_active_term_row(cur)["id"])
-        fac_row = _resolve_faculty_row(cur, principal)
-        fac_id = int(fac_row["id"])
         cur.execute(
             """
-            SELECT id, submission_status, expires_at, encrypted_payload, updated_at
-            FROM faculty_preferences
-            WHERE term_id = %s AND faculty_id = %s;
+            WITH active_term AS (
+                SELECT id
+                FROM terms
+                ORDER BY COALESCE(id = %s, FALSE) DESC, is_active DESC, id ASC
+                LIMIT 1
+            )
+            SELECT
+                t.id AS term_id,
+                f.id AS faculty_id,
+                fp.id AS pref_id,
+                fp.submission_status,
+                fp.encrypted_payload,
+                fp.updated_at
+            FROM active_term t
+            LEFT JOIN faculty f ON f.id = %s
+            LEFT JOIN faculty_preferences fp ON fp.term_id = t.id AND fp.faculty_id = f.id;
             """,
-            (term_id, fac_id),
+            (requested_term_id, fac_id),
         )
-        pref_row = cur.fetchone()
+        row = cur.fetchone()
 
-    if pref_row is None:
+    if row is None:
+        raise NotFoundError("No academic terms found in database.")
+    if row.get("faculty_id") is None:
+        raise NotFoundError("Linked faculty profile could not be found.")
+    term_id = int(row["term_id"])
+
+    if row.get("pref_id") is None:
         return {
             "term_id": term_id,
             "faculty_id": fac_id,
@@ -231,7 +356,7 @@ def get_my_preferences(
             "updated_at": None,
         }
 
-    pdata = decrypt_row(cipher, "faculty_preferences", int(pref_row["id"]), pref_row["encrypted_payload"])
+    pdata = decrypt_row(cipher, "faculty_preferences", int(row["pref_id"]), row["encrypted_payload"])
     slots: list[dict[str, Any]] = []
     for s in pdata.get("hard_unavailable_slots") or []:
         if isinstance(s, dict):
@@ -250,10 +375,10 @@ def get_my_preferences(
     return {
         "term_id": term_id,
         "faculty_id": fac_id,
-        "submission_status": str(pref_row["submission_status"]),
+        "submission_status": str(row["submission_status"]),
         "slots": slots,
         "comments": str(pdata.get("comments", "")),
-        "updated_at": pref_row["updated_at"].isoformat(),
+        "updated_at": row["updated_at"].isoformat(),
     }
 
 
@@ -336,24 +461,49 @@ def list_change_requests(
     conn: DbDep,
     cipher: CipherDep,
 ) -> list[dict[str, Any]]:
+    if principal.faculty_id is None:
+        raise NotFoundError(
+            "No faculty profile is linked to your account. Ask an administrator to link a faculty record to your user account."
+        )
+    fac_id = principal.faculty_id
+    requested_term_id = REQUEST_TERM_ID.get()
+
     with conn.cursor() as cur:
-        term_id = int(get_active_term_row(cur)["id"])
-        fac_row = _resolve_faculty_row(cur, principal)
-        fac_id = int(fac_row["id"])
         cur.execute(
             """
-            SELECT id, status, encrypted_payload, created_at
-            FROM faculty_change_requests
-            WHERE term_id = %s AND faculty_id = %s
-            ORDER BY created_at DESC, id DESC;
+            WITH active_term AS (
+                SELECT id
+                FROM terms
+                ORDER BY COALESCE(id = %s, FALSE) DESC, is_active DESC, id ASC
+                LIMIT 1
+            )
+            SELECT
+                t.id AS term_id,
+                f.id AS faculty_id,
+                fcr.id AS req_id,
+                fcr.status,
+                fcr.encrypted_payload,
+                fcr.created_at
+            FROM active_term t
+            LEFT JOIN faculty f ON f.id = %s
+            LEFT JOIN faculty_change_requests fcr
+                ON fcr.term_id = t.id AND fcr.faculty_id = f.id
+            ORDER BY fcr.created_at DESC NULLS LAST, fcr.id DESC NULLS LAST;
             """,
-            (term_id, fac_id),
+            (requested_term_id, fac_id),
         )
         rows = cur.fetchall()
 
+    if not rows:
+        raise NotFoundError("No academic terms found in database.")
+    if rows[0].get("faculty_id") is None:
+        raise NotFoundError("Linked faculty profile could not be found.")
+
     items: list[dict[str, Any]] = []
     for row in rows:
-        rid = int(row["id"])
+        if row.get("req_id") is None:
+            continue
+        rid = int(row["req_id"])
         data = decrypt_row(cipher, "faculty_change_requests", rid, row["encrypted_payload"])
         items.append(
             {

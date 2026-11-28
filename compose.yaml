@@ -1,0 +1,122 @@
+x-backend-build: &backend-build
+  context: ./schedweave-backend
+  dockerfile: Dockerfile
+
+x-backend-env: &backend-env
+  APP_NAME: ${APP_NAME:-SchedWeave API}
+  APP_ENV: ${APP_ENV:-production}
+  APP_DEBUG: ${APP_DEBUG:-false}
+  API_V1_PREFIX: /api/v1
+  DEFAULT_TIMEZONE: ${DEFAULT_TIMEZONE:-Asia/Manila}
+  HOST: 0.0.0.0
+  PORT: "8000"
+  CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}
+  DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@db:5432/${POSTGRES_DB:-schedweave}
+  DB_CONNECT_TIMEOUT_SECONDS: ${DB_CONNECT_TIMEOUT_SECONDS:-5}
+  DATA_ENCRYPTION_KEY_ID: ${DATA_ENCRYPTION_KEY_ID:-v1}
+  DATA_ENCRYPTION_KEY: ${DATA_ENCRYPTION_KEY:-000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f}
+  DATA_ENCRYPTION_KEYRING: ${DATA_ENCRYPTION_KEYRING:-}
+  AUTH_SECRET_KEY: ${AUTH_SECRET_KEY:-change-me-in-production}
+  AUTH_ACCESS_TOKEN_EXPIRE_MINUTES: ${AUTH_ACCESS_TOKEN_EXPIRE_MINUTES:-60}
+  SOLVER_DEFAULT_TIME_LIMIT_SECONDS: ${SOLVER_DEFAULT_TIME_LIMIT_SECONDS:-300}
+  SOLVER_MAX_TIME_LIMIT_SECONDS: ${SOLVER_MAX_TIME_LIMIT_SECONDS:-900}
+  SOLVER_REPAIR_TIME_LIMIT_SECONDS: ${SOLVER_REPAIR_TIME_LIMIT_SECONDS:-180}
+  SOLVER_MAX_WORKERS: ${SOLVER_MAX_WORKERS:-8}
+  WORKER_POLL_INTERVAL_SECONDS: ${WORKER_POLL_INTERVAL_SECONDS:-2.0}
+  WORKER_LEASE_SECONDS: ${WORKER_LEASE_SECONDS:-60}
+
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-schedweave}
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+    ports:
+      - "${POSTGRES_PORT:-5433}:5432"
+    volumes:
+      - schedweave_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  db-init:
+    build: *backend-build
+    image: schedweave-backend:local
+    restart: "no"
+    command: ["python", "-m", "app.db.seed"]
+    environment:
+      <<: *backend-env
+      DB_POOL_MIN_SIZE: "1"
+      DB_POOL_MAX_SIZE: "4"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  api:
+    build: *backend-build
+    image: schedweave-backend:local
+    restart: unless-stopped
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    environment: *backend-env
+    ports:
+      - "${API_PORT:-8000}:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+      db-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import json, urllib.request; data = json.loads(urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health/db', timeout=3).read()); assert data.get('status') == 'ok'",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  worker:
+    build: *backend-build
+    image: schedweave-backend:local
+    restart: unless-stopped
+    command: ["python", "-m", "app.worker.runner"]
+    environment:
+      <<: *backend-env
+      DB_POOL_MIN_SIZE: "1"
+      DB_POOL_MAX_SIZE: "8"
+    depends_on:
+      db:
+        condition: service_healthy
+      db-init:
+        condition: service_completed_successfully
+
+  frontend:
+    build:
+      context: ./schedweave-frontend
+      dockerfile: Dockerfile
+      args:
+        VITE_API_BASE_URL: /api/v1
+    image: schedweave-frontend:local
+    restart: unless-stopped
+    ports:
+      - "${FRONTEND_PORT:-5173}:80"
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:80/ || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+volumes:
+  schedweave_pgdata:

@@ -28,6 +28,18 @@ npm run build
 npm run format
 ```
 
+## Docker Compose
+
+Run the full containerized stack (PostgreSQL, automatic schema migration + encrypted seeding, FastAPI API, OR-Tools solver worker, and Nginx-served React frontend):
+
+```powershell
+docker compose up --build
+```
+
+- **Web UI:** `http://localhost:5173`
+- **API & Swagger Docs:** `http://localhost:8000/docs`
+- **PostgreSQL (host port):** `localhost:5433` (configurable via `.env.example` -> `.env`)
+
 ## Where Everything Lives
 
 | Resource | Link |

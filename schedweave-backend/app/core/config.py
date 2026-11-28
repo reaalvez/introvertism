@@ -35,6 +35,10 @@ class Settings(BaseSettings):
 
     database_url: str = "postgresql://postgres:postgres@localhost:5432/schedweave"
     db_connect_timeout_seconds: int = 5
+    db_pool_min_size: int = 8
+    db_pool_max_size: int = 32
+    db_pool_timeout_seconds: float = 15.0
+    db_pool_max_lifetime_seconds: float = 1800.0
 
     # AES-256-GCM encryption configuration (32-byte hex or base64url master key)
     data_encryption_key_id: str = "v1"

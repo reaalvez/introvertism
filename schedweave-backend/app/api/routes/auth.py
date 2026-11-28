@@ -22,9 +22,24 @@ def login(
     with conn.cursor() as cur:
         cur.execute(
             """
-            SELECT id, password_hash, status, encrypted_payload
-            FROM users
-            WHERE email_blind_idx = %s;
+            SELECT
+                u.id,
+                u.password_hash,
+                u.status,
+                u.encrypted_payload,
+                COALESCE(
+                    ARRAY_AGG(ra.role ORDER BY ra.id) FILTER (WHERE ra.id IS NOT NULL),
+                    ARRAY[]::TEXT[]
+                ) AS roles,
+                COALESCE(
+                    ARRAY_AGG(ra.department_id ORDER BY ra.id)
+                        FILTER (WHERE ra.id IS NOT NULL AND ra.department_id IS NOT NULL),
+                    ARRAY[]::BIGINT[]
+                ) AS department_ids
+            FROM users u
+            LEFT JOIN role_assignments ra ON ra.user_id = u.id
+            WHERE u.email_blind_idx = %s
+            GROUP BY u.id, u.password_hash, u.status, u.encrypted_payload;
             """,
             (email_idx,),
         )
@@ -35,21 +50,17 @@ def login(
             raise ForbiddenError("This account is not active.")
 
         user_id = int(user_row["id"])
-        cur.execute(
-            "SELECT role, department_id FROM role_assignments WHERE user_id = %s ORDER BY id;",
-            (user_id,),
-        )
-        role_rows = cur.fetchall()
 
-    if not role_rows:
+    roles = user_row.get("roles") or []
+    if not roles:
         raise ForbiddenError("Account has no assigned roles.")
 
     decrypted = cipher.decrypt_json(
         bytes(user_row["encrypted_payload"]),
         context=EncryptionContext(table="users", column="encrypted_payload", record_id=user_id),
     )
-    role = Role(role_rows[0]["role"])
-    department_ids = [int(r["department_id"]) for r in role_rows if r["department_id"] is not None]
+    role = Role(roles[0])
+    department_ids = [int(d) for d in (user_row.get("department_ids") or ())]
     token, expires_in = create_access_token(
         user_id=user_id,
         email=str(decrypted["email"]),

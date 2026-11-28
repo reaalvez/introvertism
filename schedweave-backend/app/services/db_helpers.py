@@ -125,22 +125,20 @@ def get_active_term_row(
             """
             SELECT id, timezone, is_active, is_archived, official_version_id, revision, encrypted_payload
             FROM terms
-            WHERE id = %s;
+            ORDER BY (id = %s) DESC, is_active DESC, id ASC
+            LIMIT 1;
             """,
             (requested_id,),
         )
-        requested_row = cur.fetchone()
-        if requested_row is not None:
-            return requested_row
-
-    cur.execute(
-        """
-        SELECT id, timezone, is_active, is_archived, official_version_id, revision, encrypted_payload
-        FROM terms
-        ORDER BY is_active DESC, id ASC
-        LIMIT 1;
-        """
-    )
+    else:
+        cur.execute(
+            """
+            SELECT id, timezone, is_active, is_archived, official_version_id, revision, encrypted_payload
+            FROM terms
+            ORDER BY is_active DESC, id ASC
+            LIMIT 1;
+            """
+        )
     row = cur.fetchone()
     if row is None:
         raise NotFoundError("No academic terms found in database.")

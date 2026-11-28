@@ -45,23 +45,35 @@ def get_current_principal(
 
     with conn.cursor() as cur:
         cur.execute(
-            "SELECT id, status, encrypted_payload FROM users WHERE id = %s;",
+            """
+            SELECT
+                u.id,
+                u.status,
+                u.encrypted_payload,
+                (SELECT f.id FROM faculty f WHERE f.user_id = u.id LIMIT 1) AS faculty_id,
+                ARRAY(
+                    SELECT ra.role
+                    FROM role_assignments ra
+                    WHERE ra.user_id = u.id
+                    ORDER BY ra.id
+                ) AS roles,
+                ARRAY(
+                    SELECT ra.department_id
+                    FROM role_assignments ra
+                    WHERE ra.user_id = u.id AND ra.department_id IS NOT NULL
+                    ORDER BY ra.id
+                ) AS department_ids
+            FROM users u
+            WHERE u.id = %s;
+            """,
             (user_id,),
         )
         user_row = cur.fetchone()
         if user_row is None or user_row["status"] != "Active":
             raise UnauthorizedError("Account is inactive or no longer exists.")
 
-        cur.execute(
-            "SELECT role, department_id FROM role_assignments WHERE user_id = %s ORDER BY id;",
-            (user_id,),
-        )
-        role_rows = cur.fetchall()
-
-        cur.execute("SELECT id FROM faculty WHERE user_id = %s LIMIT 1;", (user_id,))
-        faculty_row = cur.fetchone()
-
-    if not role_rows:
+    roles = user_row.get("roles") or []
+    if not roles:
         raise ForbiddenError("Account has no assigned roles.")
 
     decrypted = cipher.decrypt_json(
@@ -69,8 +81,8 @@ def get_current_principal(
         context=EncryptionContext(table="users", column="encrypted_payload", record_id=user_id),
     )
 
-    primary_role = Role(role_rows[0]["role"])
-    dept_ids = tuple(int(r["department_id"]) for r in role_rows if r["department_id"] is not None)
+    primary_role = Role(roles[0])
+    dept_ids = tuple(int(d) for d in (user_row.get("department_ids") or ()))
     return AuthenticatedPrincipal(
         user_id=user_id,
         auth_subject=str(decrypted.get("auth_subject", f"local:{decrypted['email']}")),
@@ -79,7 +91,7 @@ def get_current_principal(
         avatar=str(decrypted["avatar_initials"]),
         role=primary_role,
         department_ids=dept_ids,
-        faculty_id=int(faculty_row["id"]) if faculty_row else None,
+        faculty_id=int(user_row["faculty_id"]) if user_row.get("faculty_id") is not None else None,
     )
 
 

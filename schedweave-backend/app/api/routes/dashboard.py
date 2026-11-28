@@ -3,12 +3,9 @@ from typing import Any
 from fastapi import APIRouter
 
 from app.api.deps import CipherDep, CurrentPrincipalDep, DbDep
+from app.core.exceptions import NotFoundError
 from app.schemas.operations import AuditEventRead
-from app.services.db_helpers import (
-    decrypt_row,
-    get_active_term_row,
-    get_latest_version_row,
-)
+from app.services.db_helpers import REQUEST_TERM_ID, decrypt_row
 
 router = APIRouter(prefix="/dashboard", tags=["Dashboard"])
 
@@ -19,142 +16,174 @@ def get_dashboard_overview(
     conn: DbDep,
     cipher: CipherDep,
 ) -> dict[str, Any]:
+    requested_term_id = REQUEST_TERM_ID.get()
     with conn.cursor() as cur:
-        term_row = get_active_term_row(cur)
-        term_id = int(term_row["id"])
-        term_data = decrypt_row(cipher, "terms", term_id, term_row["encrypted_payload"])
-
-        version_row = get_latest_version_row(cur, term_id)
-        version_id = int(version_row["id"]) if version_row else None
-        version_data = (
-            decrypt_row(cipher, "schedule_versions", version_id, version_row["encrypted_payload"])
-            if version_row and version_id is not None
-            else {}
-        )
-
-        cur.execute("SELECT COUNT(*) AS cnt FROM offerings WHERE term_id = %s;", (term_id,))
-        total_offerings = int(cur.fetchone()["cnt"])
-
-        placed_events = 0
-        unassigned_events = 0
-        assigned_faculty_ids: set[int] = set()
-        used_room_slots = 0
-        if version_id is not None:
-            cur.execute(
-                """
-                SELECT faculty_id, room_id, duration_slots, is_unassigned
-                FROM schedule_events
-                WHERE version_id = %s;
-                """,
-                (version_id,),
-            )
-            ev_rows = cur.fetchall()
-            for ev in ev_rows:
-                if ev["is_unassigned"]:
-                    unassigned_events += 1
-                else:
-                    placed_events += 1
-                    if ev["faculty_id"] is not None:
-                        assigned_faculty_ids.add(int(ev["faculty_id"]))
-                    used_room_slots += int(ev["duration_slots"] or 3)
-
-        cur.execute("SELECT COUNT(*) AS cnt FROM faculty;")
-        total_faculty = int(cur.fetchone()["cnt"])
-
-        cur.execute("SELECT COUNT(*) AS cnt FROM rooms WHERE is_active = TRUE;")
-        active_rooms = int(cur.fetchone()["cnt"])
-        cur.execute("SELECT COUNT(*) AS cnt FROM rooms;")
-        total_rooms = int(cur.fetchone()["cnt"])
-
-        cur.execute(
-            "SELECT COUNT(*) AS cnt FROM room_unavailability WHERE term_id = %s;",
-            (term_id,),
-        )
-        room_closures = int(cur.fetchone()["cnt"])
-
-        cur.execute(
-            "SELECT COUNT(*) AS cnt FROM faculty_change_requests WHERE term_id = %s AND status = 'Pending';",
-            (term_id,),
-        )
-        pending_requests = int(cur.fetchone()["cnt"])
-
-        cur.execute("SELECT COUNT(*) AS cnt FROM departments;")
-        total_depts = int(cur.fetchone()["cnt"])
-        approved_depts = 0
-        if version_id is not None:
-            cur.execute(
-                """
-                SELECT COUNT(DISTINCT department_id) AS cnt
-                FROM reviews_approvals
-                WHERE schedule_version_id = %s AND action = 'DepartmentApprove';
-                """,
-                (version_id,),
-            )
-            approved_depts = int(cur.fetchone()["cnt"])
-
-        # Latest solver run + last metric
         cur.execute(
             """
-            SELECT id, run_code, algorithm, status, validated_hard_conflicts,
-                   is_independently_validated, allocated_time_seconds, encrypted_payload
-            FROM solver_runs
-            WHERE term_id = %s
-            ORDER BY created_at DESC, id DESC
-            LIMIT 1;
-            """,
-            (term_id,),
-        )
-        run_row = cur.fetchone()
-        solver_job: dict[str, Any] | None = None
-        hard_conflicts = 0
-        is_validated = True
-        if run_row:
-            run_id = int(run_row["id"])
-            run_data = decrypt_row(cipher, "solver_runs", run_id, run_row["encrypted_payload"])
-            hard_conflicts = int(run_row["validated_hard_conflicts"] or 0)
-            is_validated = bool(run_row["is_independently_validated"])
-
-            cur.execute(
-                """
-                SELECT id, iteration, elapsed_seconds, encrypted_payload
-                FROM run_metrics
-                WHERE solver_run_id = %s
-                ORDER BY iteration DESC, id DESC
-                LIMIT 1;
-                """,
-                (run_id,),
+            WITH active_term AS (
+                SELECT id, encrypted_payload
+                FROM terms
+                ORDER BY COALESCE(id = %s, FALSE) DESC, is_active DESC, id ASC
+                LIMIT 1
+            ),
+            latest_ver AS (
+                SELECT sv.id, sv.state, sv.revision, sv.encrypted_payload
+                FROM schedule_versions sv
+                JOIN active_term t ON t.id = sv.term_id
+                ORDER BY
+                    CASE
+                        WHEN sv.state = 'Draft' THEN 0
+                        WHEN sv.state = 'InReview' THEN 1
+                        WHEN sv.state = 'Approved' THEN 2
+                        ELSE 3
+                    END,
+                    sv.updated_at DESC,
+                    sv.id DESC
+                LIMIT 1
+            ),
+            ev_stats AS (
+                SELECT
+                    COUNT(*) FILTER (WHERE is_unassigned = FALSE) AS placed_events,
+                    COUNT(*) FILTER (WHERE is_unassigned = TRUE) AS unassigned_events,
+                    COUNT(DISTINCT faculty_id) FILTER (WHERE is_unassigned = FALSE AND faculty_id IS NOT NULL) AS faculty_assigned,
+                    COALESCE(SUM(COALESCE(duration_slots, 3)) FILTER (WHERE is_unassigned = FALSE), 0) AS used_room_slots
+                FROM schedule_events
+                WHERE version_id = (SELECT id FROM latest_ver)
+            ),
+            room_stats AS (
+                SELECT
+                    COUNT(*) AS total_rooms,
+                    COUNT(*) FILTER (WHERE is_active = TRUE) AS active_rooms
+                FROM rooms
+            ),
+            latest_run AS (
+                SELECT sr.id, sr.run_code, sr.algorithm, sr.status, sr.validated_hard_conflicts,
+                       sr.is_independently_validated, sr.allocated_time_seconds, sr.encrypted_payload
+                FROM solver_runs sr
+                JOIN active_term t ON t.id = sr.term_id
+                ORDER BY sr.created_at DESC, sr.id DESC
+                LIMIT 1
+            ),
+            latest_metric AS (
+                SELECT rm.id, rm.iteration, rm.elapsed_seconds, rm.encrypted_payload
+                FROM run_metrics rm
+                JOIN latest_run r ON r.id = rm.solver_run_id
+                ORDER BY rm.iteration DESC, rm.id DESC
+                LIMIT 1
             )
-            last_metric = cur.fetchone()
-            last_metric_data = (
-                decrypt_row(cipher, "run_metrics", int(last_metric["id"]), last_metric["encrypted_payload"])
-                if last_metric
-                else {}
-            )
-            obj_comp = run_data.get("objective_components", {}) or {}
-            best_penalty = float(
-                last_metric_data.get("best_obj", obj_comp.get("total_soft_penalty", 0.0))
-            )
-            elapsed_seconds = float(last_metric["elapsed_seconds"]) if last_metric else 0.0
-            iteration = int(last_metric["iteration"]) if last_metric else 0
-            status = str(run_row["status"])
-            progress = 100 if status in ("FEASIBLE", "OPTIMAL") else (60 if status == "RUNNING" else 0)
-            solver_job = {
-                "id": run_id,
-                "run_code": str(run_row["run_code"]),
-                "algorithm": str(run_row["algorithm"]),
-                "status": status,
-                "progress_percent": progress,
-                "stage_label": "Validated & complete" if progress == 100 else "ALNS refinement",
-                "elapsed_seconds": elapsed_seconds,
-                "best_penalty": best_penalty,
-                "iteration": iteration,
-                "status_message": str(
-                    last_metric_data.get(
-                        "message",
-                        run_data.get("termination_reason", "Solver run recorded in database"),
+            SELECT
+                t.id AS term_id,
+                t.encrypted_payload AS term_payload,
+                v.id AS version_id,
+                v.state AS version_state,
+                v.revision AS version_revision,
+                v.encrypted_payload AS version_payload,
+                (SELECT COUNT(*) FROM offerings o WHERE o.term_id = t.id) AS total_offerings,
+                COALESCE(es.placed_events, 0) AS placed_events,
+                COALESCE(es.unassigned_events, 0) AS unassigned_events,
+                COALESCE(es.faculty_assigned, 0) AS faculty_assigned,
+                COALESCE(es.used_room_slots, 0) AS used_room_slots,
+                (SELECT COUNT(*) FROM faculty) AS total_faculty,
+                rs.active_rooms,
+                rs.total_rooms,
+                (SELECT COUNT(*) FROM room_unavailability ru WHERE ru.term_id = t.id) AS room_closures,
+                (SELECT COUNT(*) FROM faculty_change_requests fcr WHERE fcr.term_id = t.id AND fcr.status = 'Pending') AS pending_requests,
+                (SELECT COUNT(*) FROM departments) AS total_depts,
+                CASE
+                    WHEN v.id IS NULL THEN 0
+                    ELSE (
+                        SELECT COUNT(DISTINCT ra.department_id)
+                        FROM reviews_approvals ra
+                        WHERE ra.schedule_version_id = v.id AND ra.action = 'DepartmentApprove'
                     )
-                ),
-            }
+                END AS approved_depts,
+                lr.id AS run_id,
+                lr.run_code,
+                lr.algorithm,
+                lr.status AS run_status,
+                lr.validated_hard_conflicts,
+                lr.is_independently_validated,
+                lr.encrypted_payload AS run_payload,
+                lm.id AS metric_id,
+                lm.iteration AS metric_iteration,
+                lm.elapsed_seconds AS metric_elapsed_seconds,
+                lm.encrypted_payload AS metric_payload
+            FROM active_term t
+            LEFT JOIN latest_ver v ON TRUE
+            CROSS JOIN ev_stats es
+            CROSS JOIN room_stats rs
+            LEFT JOIN latest_run lr ON TRUE
+            LEFT JOIN latest_metric lm ON TRUE;
+            """,
+            (requested_term_id,),
+        )
+        row = cur.fetchone()
+
+    if row is None:
+        raise NotFoundError("No academic terms found in database.")
+
+    term_id = int(row["term_id"])
+    term_data = decrypt_row(cipher, "terms", term_id, row["term_payload"])
+
+    version_id = int(row["version_id"]) if row.get("version_id") is not None else None
+    version_data = (
+        decrypt_row(cipher, "schedule_versions", version_id, row["version_payload"])
+        if version_id is not None and row.get("version_payload") is not None
+        else {}
+    )
+
+    total_offerings = int(row["total_offerings"])
+    placed_events = int(row["placed_events"])
+    unassigned_events = int(row["unassigned_events"])
+    faculty_assigned = int(row["faculty_assigned"])
+    used_room_slots = int(row["used_room_slots"])
+    total_faculty = int(row["total_faculty"])
+    active_rooms = int(row["active_rooms"])
+    total_rooms = int(row["total_rooms"])
+    room_closures = int(row["room_closures"])
+    pending_requests = int(row["pending_requests"])
+    total_depts = int(row["total_depts"])
+    approved_depts = int(row["approved_depts"])
+
+    solver_job: dict[str, Any] | None = None
+    hard_conflicts = 0
+    is_validated = True
+    if row.get("run_id") is not None:
+        run_id = int(row["run_id"])
+        run_data = decrypt_row(cipher, "solver_runs", run_id, row["run_payload"])
+        hard_conflicts = int(row["validated_hard_conflicts"] or 0)
+        is_validated = bool(row["is_independently_validated"])
+
+        last_metric_data = (
+            decrypt_row(cipher, "run_metrics", int(row["metric_id"]), row["metric_payload"])
+            if row.get("metric_id") is not None and row.get("metric_payload") is not None
+            else {}
+        )
+        obj_comp = run_data.get("objective_components", {}) or {}
+        best_penalty = float(
+            last_metric_data.get("best_obj", obj_comp.get("total_soft_penalty", 0.0))
+        )
+        elapsed_seconds = float(row["metric_elapsed_seconds"]) if row.get("metric_id") is not None else 0.0
+        iteration = int(row["metric_iteration"]) if row.get("metric_id") is not None else 0
+        status = str(row["run_status"])
+        progress = 100 if status in ("FEASIBLE", "OPTIMAL") else (60 if status == "RUNNING" else 0)
+        solver_job = {
+            "id": run_id,
+            "run_code": str(row["run_code"]),
+            "algorithm": str(row["algorithm"]),
+            "status": status,
+            "progress_percent": progress,
+            "stage_label": "Validated & complete" if progress == 100 else "ALNS refinement",
+            "elapsed_seconds": elapsed_seconds,
+            "best_penalty": best_penalty,
+            "iteration": iteration,
+            "status_message": str(
+                last_metric_data.get(
+                    "message",
+                    run_data.get("termination_reason", "Solver run recorded in database"),
+                )
+            ),
+        }
 
     denom = max(total_offerings, placed_events + unassigned_events, 1)
     coverage_pct = round((placed_events / denom) * 100.0, 1)
@@ -208,8 +237,8 @@ def get_dashboard_overview(
         "semester": str(term_data.get("semester", "")),
         "version_id": version_id,
         "version_label": str(version_data.get("label", "Draft v1")),
-        "version_state": str(version_row["state"]) if version_row else "Draft",
-        "version_revision": int(version_row["revision"]) if version_row else 1,
+        "version_state": str(row["version_state"]) if version_id is not None else "Draft",
+        "version_revision": int(row["version_revision"]) if version_id is not None else 1,
         "metrics": {
             "coverage_percent": coverage_pct,
             "placed_events": placed_events,
@@ -217,7 +246,7 @@ def get_dashboard_overview(
             "unassigned_events": unassigned_events,
             "hard_conflicts": hard_conflicts,
             "is_hard_validated": is_validated,
-            "faculty_assigned": len(assigned_faculty_ids),
+            "faculty_assigned": faculty_assigned,
             "faculty_total": total_faculty,
             "room_utilization_percent": room_util_pct,
             "active_rooms": active_rooms,
@@ -234,73 +263,109 @@ def get_readiness(
     conn: DbDep,
     cipher: CipherDep,
 ) -> dict[str, Any]:
+    requested_term_id = REQUEST_TERM_ID.get()
     with conn.cursor() as cur:
-        term_row = get_active_term_row(cur)
-        term_id = int(term_row["id"])
-        term_data = decrypt_row(cipher, "terms", term_id, term_row["encrypted_payload"])
-
-        cur.execute("SELECT COUNT(*) AS cnt FROM offerings WHERE term_id = %s;", (term_id,))
-        offerings_cnt = int(cur.fetchone()["cnt"])
-        cur.execute("SELECT COUNT(*) AS cnt FROM faculty;")
-        faculty_cnt = int(cur.fetchone()["cnt"])
-        cur.execute("SELECT COUNT(*) AS cnt FROM rooms WHERE is_active = TRUE;")
-        rooms_cnt = int(cur.fetchone()["cnt"])
-
         cur.execute(
             """
-            SELECT id, version_tag, status, encrypted_payload
-            FROM policies
-            WHERE term_id = %s
-            ORDER BY CASE WHEN status = 'Approved' THEN 0 ELSE 1 END, id DESC
-            LIMIT 1;
-            """,
-            (term_id,),
-        )
-        policy_row = cur.fetchone()
-        policy_approved = bool(policy_row and policy_row["status"] == "Approved")
-        policy_detail = "No policy snapshot created yet"
-        if policy_row:
-            p_data = decrypt_row(cipher, "policies", int(policy_row["id"]), policy_row["encrypted_payload"])
-            policy_detail = f"{policy_row['version_tag']} · {p_data.get('preset_name', policy_row['status'])}"
-
-        cur.execute(
-            """
-            SELECT run_code, status, validated_hard_conflicts
-            FROM solver_runs
-            WHERE term_id = %s
-            ORDER BY created_at DESC, id DESC
-            LIMIT 1;
-            """,
-            (term_id,),
-        )
-        run_row = cur.fetchone()
-        has_feasible_run = bool(run_row and run_row["status"] in ("FEASIBLE", "OPTIMAL"))
-        run_detail = (
-            f"{run_row['status']} · run {run_row['run_code']} · {run_row['validated_hard_conflicts'] or 0} hard conflicts"
-            if run_row
-            else "No solver run executed yet"
-        )
-
-        version_row = get_latest_version_row(cur, term_id)
-        version_id = int(version_row["id"]) if version_row else None
-        version_state = str(version_row["state"]) if version_row else "Draft"
-        version_rev = int(version_row["revision"]) if version_row else 1
-
-        cur.execute("SELECT COUNT(*) AS cnt FROM departments;")
-        total_depts = int(cur.fetchone()["cnt"])
-        approved_depts = 0
-        if version_id is not None:
-            cur.execute(
-                """
-                SELECT COUNT(DISTINCT department_id) AS cnt
-                FROM reviews_approvals
-                WHERE schedule_version_id = %s AND action = 'DepartmentApprove';
-                """,
-                (version_id,),
+            WITH active_term AS (
+                SELECT id, official_version_id, encrypted_payload
+                FROM terms
+                ORDER BY COALESCE(id = %s, FALSE) DESC, is_active DESC, id ASC
+                LIMIT 1
+            ),
+            top_policy AS (
+                SELECT p.id, p.version_tag, p.status, p.encrypted_payload
+                FROM policies p
+                JOIN active_term t ON t.id = p.term_id
+                ORDER BY CASE WHEN p.status = 'Approved' THEN 0 ELSE 1 END, p.id DESC
+                LIMIT 1
+            ),
+            latest_run AS (
+                SELECT sr.run_code, sr.status, sr.validated_hard_conflicts
+                FROM solver_runs sr
+                JOIN active_term t ON t.id = sr.term_id
+                ORDER BY sr.created_at DESC, sr.id DESC
+                LIMIT 1
+            ),
+            latest_ver AS (
+                SELECT sv.id, sv.state, sv.revision
+                FROM schedule_versions sv
+                JOIN active_term t ON t.id = sv.term_id
+                ORDER BY
+                    CASE
+                        WHEN sv.state = 'Draft' THEN 0
+                        WHEN sv.state = 'InReview' THEN 1
+                        WHEN sv.state = 'Approved' THEN 2
+                        ELSE 3
+                    END,
+                    sv.updated_at DESC,
+                    sv.id DESC
+                LIMIT 1
             )
-            approved_depts = int(cur.fetchone()["cnt"])
+            SELECT
+                t.id AS term_id,
+                t.official_version_id,
+                t.encrypted_payload AS term_payload,
+                (SELECT COUNT(*) FROM offerings o WHERE o.term_id = t.id) AS offerings_cnt,
+                (SELECT COUNT(*) FROM faculty) AS faculty_cnt,
+                (SELECT COUNT(*) FROM rooms WHERE is_active = TRUE) AS rooms_cnt,
+                tp.id AS policy_id,
+                tp.version_tag AS policy_version_tag,
+                tp.status AS policy_status,
+                tp.encrypted_payload AS policy_payload,
+                lr.run_code,
+                lr.status AS run_status,
+                lr.validated_hard_conflicts,
+                lv.id AS version_id,
+                lv.state AS version_state,
+                lv.revision AS version_revision,
+                (SELECT COUNT(*) FROM departments) AS total_depts,
+                CASE
+                    WHEN lv.id IS NULL THEN 0
+                    ELSE (
+                        SELECT COUNT(DISTINCT ra.department_id)
+                        FROM reviews_approvals ra
+                        WHERE ra.schedule_version_id = lv.id AND ra.action = 'DepartmentApprove'
+                    )
+                END AS approved_depts
+            FROM active_term t
+            LEFT JOIN top_policy tp ON TRUE
+            LEFT JOIN latest_run lr ON TRUE
+            LEFT JOIN latest_ver lv ON TRUE;
+            """,
+            (requested_term_id,),
+        )
+        row = cur.fetchone()
 
-        is_published = term_row.get("official_version_id") is not None or version_state == "Published"
+    if row is None:
+        raise NotFoundError("No academic terms found in database.")
+
+    term_id = int(row["term_id"])
+    term_data = decrypt_row(cipher, "terms", term_id, row["term_payload"])
+    offerings_cnt = int(row["offerings_cnt"])
+    faculty_cnt = int(row["faculty_cnt"])
+    rooms_cnt = int(row["rooms_cnt"])
+
+    policy_approved = bool(row.get("policy_id") is not None and row["policy_status"] == "Approved")
+    policy_detail = "No policy snapshot created yet"
+    if row.get("policy_id") is not None:
+        p_data = decrypt_row(cipher, "policies", int(row["policy_id"]), row["policy_payload"])
+        policy_detail = f"{row['policy_version_tag']} · {p_data.get('preset_name', row['policy_status'])}"
+
+    has_feasible_run = bool(row.get("run_code") and row["run_status"] in ("FEASIBLE", "OPTIMAL"))
+    run_detail = (
+        f"{row['run_status']} · run {row['run_code']} · {row['validated_hard_conflicts'] or 0} hard conflicts"
+        if row.get("run_code")
+        else "No solver run executed yet"
+    )
+
+    version_id = int(row["version_id"]) if row.get("version_id") is not None else None
+    version_state = str(row["version_state"]) if version_id is not None else "Draft"
+    version_rev = int(row["version_revision"]) if version_id is not None else 1
+
+    total_depts = int(row["total_depts"])
+    approved_depts = int(row["approved_depts"])
+    is_published = row.get("official_version_id") is not None or version_state == "Published"
 
     steps = [
         {
@@ -326,7 +391,7 @@ def get_readiness(
         {
             "title": "Official publication",
             "detail": (
-                f"Official schedule published (Version #{term_row['official_version_id']})"
+                f"Official schedule published (Version #{row['official_version_id']})"
                 if is_published
                 else "Pending full department review and publication"
             ),
